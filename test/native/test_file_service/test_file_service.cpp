@@ -725,7 +725,7 @@ void test_download_response_carries_filename()
     TEST_ASSERT_EQUAL_INT(1, f.web.mock_request.data_responses.size());
     TEST_ASSERT_EQUAL_STRING(
         "20250101_120000_640x480_10fps.avi",
-        f.web.mock_request.data_responses[0].filename.c_str());
+        f.web.mock_request.data_responses[0].m_filename.c_str());
 }
 
 /**
@@ -743,7 +743,7 @@ void test_download_log_file_carries_filename()
     TEST_ASSERT_EQUAL_INT(1, f.web.mock_request.data_responses.size());
     TEST_ASSERT_EQUAL_STRING(
         "20250101.log",
-        f.web.mock_request.data_responses[0].filename.c_str());
+        f.web.mock_request.data_responses[0].m_filename.c_str());
 }
 
 /**
@@ -765,7 +765,7 @@ void test_download_zero_length_file_carries_filename()
         f.web.mock_request.data_responses[0];
     TEST_ASSERT_EQUAL_UINT32(0, rec.total_len);
     TEST_ASSERT_FALSE(rec.fill_mismatch);
-    TEST_ASSERT_EQUAL_STRING("empty.jpg", rec.filename.c_str());
+    TEST_ASSERT_EQUAL_STRING("empty.jpg", rec.m_filename.c_str());
 }
 
 /**
@@ -836,7 +836,7 @@ void test_log_route_has_no_filename()
 
     TEST_ASSERT_EQUAL_INT(1, f.web.mock_request.data_responses.size());
     TEST_ASSERT_EQUAL_STRING(
-        "", f.web.mock_request.data_responses[0].filename.c_str());
+        "", f.web.mock_request.data_responses[0].m_filename.c_str());
 }
 
 /**
