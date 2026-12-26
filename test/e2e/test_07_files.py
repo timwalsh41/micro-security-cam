@@ -94,12 +94,15 @@ def test_download_config_ini_refused(client):
     resp = client.get("/download?path=/config.ini")
     assert resp.status == 403
     assert b"path not allowed" in resp.body
+    # Refused downloads must not look like attachments.
+    assert resp.header("Content-Disposition") is None
 
 
 def test_download_missing_file_404(client):
     """An allowed-shaped but absent file is a 404."""
     resp = client.get("/download?path=/19990101/19990101_000000.jpg")
     assert resp.status == 404
+    assert resp.header("Content-Disposition") is None
 
 
 def test_download_traversal_refused(client):
@@ -155,3 +158,26 @@ def test_download_active_clip_refused_while_recording(client, guard, capture_rea
     finally:
         if client.status()["recording"]:
             guard.stop_recording()
+
+
+def test_download_seeds_content_disposition_filename(client, guard, capture_ready):
+    """A successful download carries the file's basename in
+    Content-Disposition so browsers save it under the real name."""
+    if capture_ready:
+        pytest.skip(capture_ready)
+    if not client.status()["sd"]:
+        pytest.skip("download filename requires the SD card")
+
+    photo_path = guard.take_photo()
+    basename = photo_path.rsplit("/", 1)[-1]
+    resp = client.get("/download?" + camclient.urllib.parse.urlencode(
+        {"path": photo_path}))
+    assert resp.status == 200
+    disposition = resp.header("Content-Disposition")
+    assert disposition is not None, "download response lacks " \
+        "Content-Disposition; firmware may predate the seeded filename"
+    assert disposition.startswith("attachment;"), disposition
+    assert f'filename="{basename}"' in disposition, (
+        f"Content-Disposition {disposition!r} does not name the "
+        f"requested file {basename!r}"
+    )
