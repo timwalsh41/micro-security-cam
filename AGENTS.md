@@ -102,6 +102,10 @@ This repo is a tiny security camera currently based on an off the shelf Seeed XI
 - No private infrastructure details (device IPs, device credentials) in any committed content or PR artifact - connection settings come from the environment (`CAM_HOST`, `CAM_PASSWORD`) or the `--ip` flag only
 - PR titles, bodies, comments, and commit messages must be audited against these rules before reporting a PR ready; if the validation pipeline rewrites them, re-verify they stayed clean
 
+# Agent skills
+
+Local per-agent configuration - see `AGENTS-SKILLS.md` in the repo root
+
 ## Maintaining this file
 
 - Keep this file for knowledge useful to almost every future agent session in this project

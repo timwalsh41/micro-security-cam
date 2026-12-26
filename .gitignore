@@ -8,4 +8,8 @@ TODO.md
 __pycache__/
 lib/        # empty PlatformIO lib folder
 config.ini
-
+compile_commands.json
+.clangd
+.cache/
+docs/agents/
+AGENTS-SKILLS.md
