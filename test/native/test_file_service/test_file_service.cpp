@@ -658,6 +658,136 @@ void test_download_serves_file_body()
 }
 
 /**
+ * @brief /download seeds the data response with the file's basename
+ *        as the download filename.
+ */
+void test_download_response_carries_filename()
+{
+    TestFixture f;
+    f.use_password("secret");
+    f.web.mock_request.set_arg(
+        "path", "/20250101/20250101_120000_640x480_10fps.avi");
+
+    TEST_ASSERT_TRUE(f.web.simulate_request("/download", hal::HttpMethod::GET));
+
+    TEST_ASSERT_EQUAL_INT(1, f.web.mock_request.data_responses.size());
+    TEST_ASSERT_EQUAL_STRING(
+        "20250101_120000_640x480_10fps.avi",
+        f.web.mock_request.data_responses[0].filename.c_str());
+}
+
+/**
+ * @brief A /logs file download seeds the data response with the log's
+ *        own filename.
+ */
+void test_download_log_file_carries_filename()
+{
+    TestFixture f;
+    f.use_password("secret");
+    f.web.mock_request.set_arg("path", "/logs/20250101.log");
+
+    TEST_ASSERT_TRUE(f.web.simulate_request("/download", hal::HttpMethod::GET));
+
+    TEST_ASSERT_EQUAL_INT(1, f.web.mock_request.data_responses.size());
+    TEST_ASSERT_EQUAL_STRING(
+        "20250101.log",
+        f.web.mock_request.data_responses[0].filename.c_str());
+}
+
+/**
+ * @brief A zero-length file is served as a valid empty download that
+ *        still carries the download filename.
+ */
+void test_download_zero_length_file_carries_filename()
+{
+    TestFixture f;
+    f.use_password("secret");
+    f.sd_hal.seed_file("/20250101/empty.jpg", {});
+    f.web.mock_request.set_arg("path", "/20250101/empty.jpg");
+
+    TEST_ASSERT_TRUE(f.web.simulate_request("/download", hal::HttpMethod::GET));
+
+    TEST_ASSERT_EQUAL_INT(0, f.web.mock_request.responses.size());
+    TEST_ASSERT_EQUAL_INT(1, f.web.mock_request.data_responses.size());
+    const MockRequestRef::DataResponseRecord& rec =
+        f.web.mock_request.data_responses[0];
+    TEST_ASSERT_EQUAL_UINT32(0, rec.total_len);
+    TEST_ASSERT_FALSE(rec.fill_mismatch);
+    TEST_ASSERT_EQUAL_STRING("empty.jpg", rec.filename.c_str());
+}
+
+/**
+ * @brief Error responses carry no download filename: no data response
+ *        (and therefore no Content-Disposition header) is attached for
+ *        refused or failed download requests.
+ */
+void test_download_error_paths_have_no_filename()
+{
+    TestFixture f;
+    f.use_password("secret");
+
+    // 400: missing path parameter.
+    TEST_ASSERT_TRUE(f.web.simulate_request("/download", hal::HttpMethod::GET));
+    TEST_ASSERT_EQUAL_INT(400, f.web.mock_request.responses[0].code);
+    TEST_ASSERT_EQUAL_INT(0, f.web.mock_request.data_responses.size());
+
+    // 403: disallowed path.
+    f.web.mock_request.arg_count = 0;
+    f.web.mock_request.set_arg("path", "/config.ini");
+    TEST_ASSERT_TRUE(f.web.simulate_request("/download", hal::HttpMethod::GET));
+    TEST_ASSERT_EQUAL_INT(403, f.web.mock_request.responses[0].code);
+    TEST_ASSERT_EQUAL_INT(0, f.web.mock_request.data_responses.size());
+
+    // 409: clip currently being recorded.
+    f.service.set_active_clip_provider(
+        []() -> const char*
+        {
+            return "/20250101/20250101_120000_640x480_10fps.avi";
+        });
+    f.web.mock_request.arg_count = 0;
+    f.web.mock_request.set_arg(
+        "path", "/20250101/20250101_120000_640x480_10fps.avi");
+    TEST_ASSERT_TRUE(f.web.simulate_request("/download", hal::HttpMethod::GET));
+    TEST_ASSERT_EQUAL_INT(409, f.web.mock_request.responses[0].code);
+    TEST_ASSERT_EQUAL_INT(0, f.web.mock_request.data_responses.size());
+
+    // 404: missing file.
+    f.service.set_active_clip_provider([]() -> const char* { return ""; });
+    f.web.mock_request.arg_count = 0;
+    f.web.mock_request.set_arg("path", "/20250101/nope.avi");
+    TEST_ASSERT_TRUE(f.web.simulate_request("/download", hal::HttpMethod::GET));
+    TEST_ASSERT_EQUAL_INT(404, f.web.mock_request.responses[0].code);
+    TEST_ASSERT_EQUAL_INT(0, f.web.mock_request.data_responses.size());
+
+    // 503: card unavailable.
+    f.sd_hal.init_result = hal::SdInitResult::NO_SD_CARD;
+    f.sd_controller.init_card();
+    f.web.mock_request.arg_count = 0;
+    f.web.mock_request.set_arg(
+        "path", "/20250101/20250101_120000_640x480_10fps.avi");
+    TEST_ASSERT_TRUE(f.web.simulate_request("/download", hal::HttpMethod::GET));
+    TEST_ASSERT_EQUAL_INT(503, f.web.mock_request.responses[0].code);
+    TEST_ASSERT_EQUAL_INT(0, f.web.mock_request.data_responses.size());
+}
+
+/**
+ * @brief The /log route attaches data responses without a download
+ *        filename (log viewing stays inline text, not an attachment).
+ */
+void test_log_route_has_no_filename()
+{
+    TestFixture f;
+    f.use_password("secret");
+    f.web.mock_request.set_arg("file", "20250101.log");
+
+    TEST_ASSERT_TRUE(f.web.simulate_request("/log", hal::HttpMethod::GET));
+
+    TEST_ASSERT_EQUAL_INT(1, f.web.mock_request.data_responses.size());
+    TEST_ASSERT_EQUAL_STRING(
+        "", f.web.mock_request.data_responses[0].filename.c_str());
+}
+
+/**
  * @brief /download stops serving when the requested path becomes the
  *        clip currently being recorded at serve time (rotation while
  *        the transfer is attached).
@@ -994,6 +1124,11 @@ int main()
 
     // /download route
     RUN_TEST(test_download_serves_file_body);
+    RUN_TEST(test_download_response_carries_filename);
+    RUN_TEST(test_download_log_file_carries_filename);
+    RUN_TEST(test_download_zero_length_file_carries_filename);
+    RUN_TEST(test_download_error_paths_have_no_filename);
+    RUN_TEST(test_log_route_has_no_filename);
     RUN_TEST(test_download_chunks_bounded_for_large_file);
     RUN_TEST(test_download_no_password_configured_refused);
     RUN_TEST(test_download_rejects_disallowed_paths);
