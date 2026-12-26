@@ -177,6 +177,35 @@ bool FileService::is_allowed_listing_dir(const char* dir)
     return is_date_dir(dir);
 }
 
+void FileService::derive_download_filename(const char* path, char* out,
+                                           size_t out_size)
+{
+    if (out == nullptr || out_size == 0)
+    {
+        return;
+    }
+    out[0] = '\0';
+    if (path == nullptr)
+    {
+        return;
+    }
+
+    const char* slash = strrchr(path, '/');
+    const char* name = (slash != nullptr) ? slash + 1 : path;
+
+    // Quotes, backslashes, and control characters would break the
+    // header framing or smuggle content, so they are replaced with '_'.
+    size_t written = 0;
+    for (const char* p = name; *p != '\0' && written < out_size - 1; p++)
+    {
+        const unsigned char c = static_cast<unsigned char>(*p);
+        const bool hostile =
+            (c == '"') || (c == '\\') || (c < 0x20) || (c == 0x7F);
+        out[written++] = hostile ? '_' : static_cast<char>(c);
+    }
+    out[written] = '\0';
+}
+
 bool FileService::is_allowed_download_path(const char* path)
 {
     if (!is_valid_path(path))
@@ -490,6 +519,9 @@ void FileService::handle_download_request(hal::RequestRef& request)
         return;
     }
 
+    char download_name[DOWNLOAD_FILENAME_BUF_SIZE];
+    derive_download_filename(path, download_name, sizeof(download_name));
+
     const char* active = (m_active_clip != nullptr) ? m_active_clip() : "";
     if (active[0] != '\0' && strcmp(path, active) == 0)
     {
@@ -510,8 +542,14 @@ void FileService::handle_download_request(hal::RequestRef& request)
     if (total == 0)
     {
         // Existing but empty: a zero-length body is still a valid
-        // download response.
-        request.send(200, "application/octet-stream", "");
+        // download response, still seeded with the download filename.
+        hal::DataFiller empty_filler =
+            [](uint8_t*, size_t, size_t) -> size_t
+            {
+                return 0;
+            };
+        request.send_data_response("application/octet-stream", 0,
+                                   empty_filler, download_name);
         return;
     }
 
@@ -537,7 +575,8 @@ void FileService::handle_download_request(hal::RequestRef& request)
                                      buf, chunk);
         };
 
-    if (!request.send_data_response("application/octet-stream", total, filler))
+    if (!request.send_data_response("application/octet-stream", total,
+                                    filler, download_name))
     {
         request.send(500, "application/json",
                      "{\"error\":\"download unavailable\"}");

@@ -203,6 +203,58 @@ void test_log_file_name_validation()
     TEST_ASSERT_FALSE(FileService::is_log_file_name(nullptr));
 }
 
+/**
+ * @brief The download filename is the basename of the given path.
+ */
+void test_derive_download_filename_basename()
+{
+    char name[FileService::DOWNLOAD_FILENAME_BUF_SIZE];
+
+    FileService::derive_download_filename(
+        "/20250101/20250101_120000_640x480_10fps.avi",
+        name, sizeof(name));
+    TEST_ASSERT_EQUAL_STRING("20250101_120000_640x480_10fps.avi", name);
+
+    FileService::derive_download_filename(
+        "/logs/20250101.log", name, sizeof(name));
+    TEST_ASSERT_EQUAL_STRING("20250101.log", name);
+}
+
+/**
+ * @brief Quotes, backslashes, and control characters in the filename
+ *        are replaced so the Content-Disposition header value stays
+ *        well-formed.
+ */
+void test_derive_download_filename_sanitizes_hostile_names()
+{
+    char name[FileService::DOWNLOAD_FILENAME_BUF_SIZE];
+
+    FileService::derive_download_filename(
+        "/20250101/we\"ird.avi", name, sizeof(name));
+    TEST_ASSERT_EQUAL_STRING("we_ird.avi", name);
+
+    FileService::derive_download_filename(
+        "/20250101/back\\slash.avi", name, sizeof(name));
+    TEST_ASSERT_EQUAL_STRING("back_slash.avi", name);
+
+    FileService::derive_download_filename(
+        "/20250101/a\x01\x02" "b.avi", name, sizeof(name));
+    TEST_ASSERT_EQUAL_STRING("a__b.avi", name);
+
+    FileService::derive_download_filename(
+        "/20250101/line\nbreak.avi", name, sizeof(name));
+    TEST_ASSERT_EQUAL_STRING("line_break.avi", name);
+
+    // Degenerate inputs degrade to an empty name, never to garbage.
+    FileService::derive_download_filename(nullptr, name, sizeof(name));
+    TEST_ASSERT_EQUAL_STRING("", name);
+
+    char tiny[4];
+    FileService::derive_download_filename(
+        "/20250101/longname.avi", tiny, sizeof(tiny));
+    TEST_ASSERT_EQUAL_STRING("lon", tiny);
+}
+
 // ============================================================
 // LIST_FILES command
 // ============================================================
@@ -1099,6 +1151,8 @@ int main()
     RUN_TEST(test_download_allowlist);
     RUN_TEST(test_download_allowlist_rejections);
     RUN_TEST(test_log_file_name_validation);
+    RUN_TEST(test_derive_download_filename_basename);
+    RUN_TEST(test_derive_download_filename_sanitizes_hostile_names);
 
     // LIST_FILES command
     RUN_TEST(test_list_files_empty_payload_lists_root);
