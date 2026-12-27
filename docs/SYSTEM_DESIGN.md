@@ -340,7 +340,7 @@ classDiagram
             -m_manual_override : bool
             +start_auto_sync(mode, server)
             +tick()
-            +sync_now(server) : bool
+            +sync_now() : bool
             +note_manual_time_set()
             +is_auto_sync_suppressed() : bool
         }
@@ -1028,7 +1028,7 @@ Network time synchronization over the injected `SntpHal`. Configured from the `[
 - `startup` — auto-syncs once; `tick()` stops the SNTP client after the first applied sync.
 - `continuous` — auto-syncs and leaves the client running so the SNTP cadence delivers re-syncs, each applied by `tick()`.
 
-Every applied sync (auto or commanded) routes through `ITimeService::set_unix_offset()`, the same path as the `set_time` command, so gates keyed on `is_time_set()` open identically. A manual `set_time` calls `note_manual_time_set()`, which suppresses auto syncs until reboot or an explicit `sync_now()` (the `ntp_sync` command) and stops a running client so a background re-sync cannot revert the user-set time. `sync_now()` waits up to 5 s for a completed sync and reports the outcome; it works regardless of mode.
+Every applied sync (auto or commanded) routes through `ITimeService::set_unix_offset()`, the same path as the `set_time` command, so gates keyed on `is_time_set()` open identically. A manual `set_time` calls `note_manual_time_set()`, which suppresses auto syncs until reboot or an explicit `sync_now()` (the `ntp_sync` command) and stops a running client so a background re-sync cannot revert the user-set time. `sync_now()` restarts an already-running client so the sync happens immediately rather than on the SNTP cadence, then waits up to 5 s for a completed sync and reports the outcome; it works regardless of mode.
 
 ### LedStateMachine
 
