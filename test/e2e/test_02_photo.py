@@ -8,7 +8,7 @@ from conftest import parse_photo_path
 
 
 def test_photo_returns_dated_path(client, guard, capture_ready):
-    """A photo command returns a /YYYYMMDD/YYYYMMDD_HHMMSS.jpg path."""
+    """A photo command returns a /YYYYMMDD/YYYYMMDD_HHMMSS[_N].jpg path."""
     if capture_ready:
         pytest.skip(capture_ready)
     status = client.status()
