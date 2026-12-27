@@ -206,6 +206,10 @@ serial_enabled=true
 serial_min_level=info
 sd_min_level=info
 sd_retention_days=7
+
+[time]
+ntp_mode=off
+ntp_server=pool.ntp.org
 ```
 
 ### Sections and Keys
@@ -241,6 +245,8 @@ sd_retention_days=7
 | `[logging]` | `serial_min_level` | string | `info` | Minimum log level for serial output |
 | `[logging]` | `sd_min_level` | string | `info` | Minimum log level for SD card output |
 | `[logging]` | `sd_retention_days` | integer | `7` | Number of days to retain SD log files (1–255) |
+| `[time]` | `ntp_mode` | string | `off` | NTP auto sync mode: `off` (never auto-syncs), `startup` (syncs once after boot), `continuous` (re-syncs on the SNTP cadence) |
+| `[time]` | `ntp_server` | string | `pool.ntp.org` | NTP server host name |
 
 Comments (`#` or `;`) and blank lines are ignored. Section and key names are case-insensitive. Unknown sections and keys are silently ignored.
 
