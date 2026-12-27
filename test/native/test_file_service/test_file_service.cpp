@@ -203,6 +203,58 @@ void test_log_file_name_validation()
     TEST_ASSERT_FALSE(FileService::is_log_file_name(nullptr));
 }
 
+/**
+ * @brief The download filename is the basename of the given path.
+ */
+void test_derive_download_filename_basename()
+{
+    char name[FileService::DOWNLOAD_FILENAME_BUF_SIZE];
+
+    FileService::derive_download_filename(
+        "/20250101/20250101_120000_640x480_10fps.avi",
+        name, sizeof(name));
+    TEST_ASSERT_EQUAL_STRING("20250101_120000_640x480_10fps.avi", name);
+
+    FileService::derive_download_filename(
+        "/logs/20250101.log", name, sizeof(name));
+    TEST_ASSERT_EQUAL_STRING("20250101.log", name);
+}
+
+/**
+ * @brief Quotes, backslashes, and control characters in the filename
+ *        are replaced so the Content-Disposition header value stays
+ *        well-formed.
+ */
+void test_derive_download_filename_sanitizes_hostile_names()
+{
+    char name[FileService::DOWNLOAD_FILENAME_BUF_SIZE];
+
+    FileService::derive_download_filename(
+        "/20250101/we\"ird.avi", name, sizeof(name));
+    TEST_ASSERT_EQUAL_STRING("we_ird.avi", name);
+
+    FileService::derive_download_filename(
+        "/20250101/back\\slash.avi", name, sizeof(name));
+    TEST_ASSERT_EQUAL_STRING("back_slash.avi", name);
+
+    FileService::derive_download_filename(
+        "/20250101/a\x01\x02" "b.avi", name, sizeof(name));
+    TEST_ASSERT_EQUAL_STRING("a__b.avi", name);
+
+    FileService::derive_download_filename(
+        "/20250101/line\nbreak.avi", name, sizeof(name));
+    TEST_ASSERT_EQUAL_STRING("line_break.avi", name);
+
+    // Degenerate inputs degrade to an empty name, never to garbage.
+    FileService::derive_download_filename(nullptr, name, sizeof(name));
+    TEST_ASSERT_EQUAL_STRING("", name);
+
+    char tiny[4];
+    FileService::derive_download_filename(
+        "/20250101/longname.avi", tiny, sizeof(tiny));
+    TEST_ASSERT_EQUAL_STRING("lon", tiny);
+}
+
 // ============================================================
 // LIST_FILES command
 // ============================================================
@@ -658,6 +710,136 @@ void test_download_serves_file_body()
 }
 
 /**
+ * @brief /download seeds the data response with the file's basename
+ *        as the download filename.
+ */
+void test_download_response_carries_filename()
+{
+    TestFixture f;
+    f.use_password("secret");
+    f.web.mock_request.set_arg(
+        "path", "/20250101/20250101_120000_640x480_10fps.avi");
+
+    TEST_ASSERT_TRUE(f.web.simulate_request("/download", hal::HttpMethod::GET));
+
+    TEST_ASSERT_EQUAL_INT(1, f.web.mock_request.data_responses.size());
+    TEST_ASSERT_EQUAL_STRING(
+        "20250101_120000_640x480_10fps.avi",
+        f.web.mock_request.data_responses[0].m_filename.c_str());
+}
+
+/**
+ * @brief A /logs file download seeds the data response with the log's
+ *        own filename.
+ */
+void test_download_log_file_carries_filename()
+{
+    TestFixture f;
+    f.use_password("secret");
+    f.web.mock_request.set_arg("path", "/logs/20250101.log");
+
+    TEST_ASSERT_TRUE(f.web.simulate_request("/download", hal::HttpMethod::GET));
+
+    TEST_ASSERT_EQUAL_INT(1, f.web.mock_request.data_responses.size());
+    TEST_ASSERT_EQUAL_STRING(
+        "20250101.log",
+        f.web.mock_request.data_responses[0].m_filename.c_str());
+}
+
+/**
+ * @brief A zero-length file is served as a valid empty download that
+ *        still carries the download filename.
+ */
+void test_download_zero_length_file_carries_filename()
+{
+    TestFixture f;
+    f.use_password("secret");
+    f.sd_hal.seed_file("/20250101/empty.jpg", {});
+    f.web.mock_request.set_arg("path", "/20250101/empty.jpg");
+
+    TEST_ASSERT_TRUE(f.web.simulate_request("/download", hal::HttpMethod::GET));
+
+    TEST_ASSERT_EQUAL_INT(0, f.web.mock_request.responses.size());
+    TEST_ASSERT_EQUAL_INT(1, f.web.mock_request.data_responses.size());
+    const MockRequestRef::DataResponseRecord& rec =
+        f.web.mock_request.data_responses[0];
+    TEST_ASSERT_EQUAL_UINT32(0, rec.total_len);
+    TEST_ASSERT_FALSE(rec.fill_mismatch);
+    TEST_ASSERT_EQUAL_STRING("empty.jpg", rec.m_filename.c_str());
+}
+
+/**
+ * @brief Error responses carry no download filename: no data response
+ *        (and therefore no Content-Disposition header) is attached for
+ *        refused or failed download requests.
+ */
+void test_download_error_paths_have_no_filename()
+{
+    TestFixture f;
+    f.use_password("secret");
+
+    // 400: missing path parameter.
+    TEST_ASSERT_TRUE(f.web.simulate_request("/download", hal::HttpMethod::GET));
+    TEST_ASSERT_EQUAL_INT(400, f.web.mock_request.responses[0].code);
+    TEST_ASSERT_EQUAL_INT(0, f.web.mock_request.data_responses.size());
+
+    // 403: disallowed path.
+    f.web.mock_request.arg_count = 0;
+    f.web.mock_request.set_arg("path", "/config.ini");
+    TEST_ASSERT_TRUE(f.web.simulate_request("/download", hal::HttpMethod::GET));
+    TEST_ASSERT_EQUAL_INT(403, f.web.mock_request.responses[0].code);
+    TEST_ASSERT_EQUAL_INT(0, f.web.mock_request.data_responses.size());
+
+    // 409: clip currently being recorded.
+    f.service.set_active_clip_provider(
+        []() -> const char*
+        {
+            return "/20250101/20250101_120000_640x480_10fps.avi";
+        });
+    f.web.mock_request.arg_count = 0;
+    f.web.mock_request.set_arg(
+        "path", "/20250101/20250101_120000_640x480_10fps.avi");
+    TEST_ASSERT_TRUE(f.web.simulate_request("/download", hal::HttpMethod::GET));
+    TEST_ASSERT_EQUAL_INT(409, f.web.mock_request.responses[0].code);
+    TEST_ASSERT_EQUAL_INT(0, f.web.mock_request.data_responses.size());
+
+    // 404: missing file.
+    f.service.set_active_clip_provider([]() -> const char* { return ""; });
+    f.web.mock_request.arg_count = 0;
+    f.web.mock_request.set_arg("path", "/20250101/nope.avi");
+    TEST_ASSERT_TRUE(f.web.simulate_request("/download", hal::HttpMethod::GET));
+    TEST_ASSERT_EQUAL_INT(404, f.web.mock_request.responses[0].code);
+    TEST_ASSERT_EQUAL_INT(0, f.web.mock_request.data_responses.size());
+
+    // 503: card unavailable.
+    f.sd_hal.init_result = hal::SdInitResult::NO_SD_CARD;
+    f.sd_controller.init_card();
+    f.web.mock_request.arg_count = 0;
+    f.web.mock_request.set_arg(
+        "path", "/20250101/20250101_120000_640x480_10fps.avi");
+    TEST_ASSERT_TRUE(f.web.simulate_request("/download", hal::HttpMethod::GET));
+    TEST_ASSERT_EQUAL_INT(503, f.web.mock_request.responses[0].code);
+    TEST_ASSERT_EQUAL_INT(0, f.web.mock_request.data_responses.size());
+}
+
+/**
+ * @brief The /log route attaches data responses without a download
+ *        filename (log viewing stays inline text, not an attachment).
+ */
+void test_log_route_has_no_filename()
+{
+    TestFixture f;
+    f.use_password("secret");
+    f.web.mock_request.set_arg("file", "20250101.log");
+
+    TEST_ASSERT_TRUE(f.web.simulate_request("/log", hal::HttpMethod::GET));
+
+    TEST_ASSERT_EQUAL_INT(1, f.web.mock_request.data_responses.size());
+    TEST_ASSERT_EQUAL_STRING(
+        "", f.web.mock_request.data_responses[0].m_filename.c_str());
+}
+
+/**
  * @brief /download stops serving when the requested path becomes the
  *        clip currently being recorded at serve time (rotation while
  *        the transfer is attached).
@@ -969,6 +1151,8 @@ int main()
     RUN_TEST(test_download_allowlist);
     RUN_TEST(test_download_allowlist_rejections);
     RUN_TEST(test_log_file_name_validation);
+    RUN_TEST(test_derive_download_filename_basename);
+    RUN_TEST(test_derive_download_filename_sanitizes_hostile_names);
 
     // LIST_FILES command
     RUN_TEST(test_list_files_empty_payload_lists_root);
@@ -994,6 +1178,11 @@ int main()
 
     // /download route
     RUN_TEST(test_download_serves_file_body);
+    RUN_TEST(test_download_response_carries_filename);
+    RUN_TEST(test_download_log_file_carries_filename);
+    RUN_TEST(test_download_zero_length_file_carries_filename);
+    RUN_TEST(test_download_error_paths_have_no_filename);
+    RUN_TEST(test_log_route_has_no_filename);
     RUN_TEST(test_download_chunks_bounded_for_large_file);
     RUN_TEST(test_download_no_password_configured_refused);
     RUN_TEST(test_download_rejects_disallowed_paths);

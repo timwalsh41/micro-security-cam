@@ -69,13 +69,17 @@ class AsyncRequestRef : public RequestRef
 
         bool send_data_response(const char* content_type,
                                 size_t total_len,
-                                DataFiller filler) override;
+                                DataFiller filler,
+                                const char* filename) override;
 
     private:
         AsyncWebServerRequest* m_request;
 
         static constexpr size_t URI_BUF_SIZE = 128;
         static constexpr size_t HEADER_BUF_SIZE = 128;
+
+        /** Buffer for the serialized Content-Disposition header value. */
+        static constexpr size_t DISPOSITION_BUF_SIZE = 160;
 
         /** Room for a full serialized configuration (form payload cap). */
         static constexpr size_t FORM_BUF_SIZE = 1280;

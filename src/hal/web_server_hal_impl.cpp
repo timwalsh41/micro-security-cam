@@ -1,5 +1,6 @@
 #include "hal/web_server_hal_impl.h"
 #include "async_stream_response.h"
+#include <cstdio>
 #include <cstring>
 
 #include <ESPAsyncWebServer.h>
@@ -156,7 +157,8 @@ bool AsyncRequestRef::send_stream_response(
 
 bool AsyncRequestRef::send_data_response(const char* content_type,
                                          size_t total_len,
-                                         DataFiller filler)
+                                         DataFiller filler,
+                                         const char* filename)
 {
     if (m_request == nullptr || content_type == nullptr || !filler)
     {
@@ -166,11 +168,25 @@ bool AsyncRequestRef::send_data_response(const char* content_type,
     // The library's AwsResponseFiller matches DataFiller's signature:
     // (buf, maxLen, index) where index is the byte offset of the chunk
     // within the response body.
-    m_request->send(content_type, total_len,
-                    [filler](uint8_t* buf, size_t max_len, size_t index) -> size_t
-                    {
-                        return filler(buf, max_len, index);
-                    });
+    AsyncWebServerResponse* response =
+        m_request->beginResponse(content_type, total_len,
+                                 [filler](uint8_t* buf, size_t max_len,
+                                          size_t index) -> size_t
+                                 {
+                                     return filler(buf, max_len, index);
+                                 });
+    if (filename != nullptr)
+    {
+        // A download filename seeds the client's save dialog with the
+        // file's real name; beginResponse + addHeader attaches it
+        // alongside the data response headers (same pattern as the
+        // WWW-Authenticate challenge).
+        char disposition[DISPOSITION_BUF_SIZE];
+        snprintf(disposition, sizeof(disposition),
+                 "attachment; filename=\"%s\"", filename);
+        response->addHeader("Content-Disposition", disposition);
+    }
+    m_request->send(response);
     return true;
 }
 

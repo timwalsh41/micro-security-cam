@@ -57,6 +57,9 @@ class FileService
         /** Maximum bytes read per download SD transaction. */
         static constexpr size_t DOWNLOAD_CHUNK_SIZE = 4096;
 
+        /** Buffer for a sanitized download filename. */
+        static constexpr size_t DOWNLOAD_FILENAME_BUF_SIZE = 128;
+
         /**
          * @brief Constructs the FileService with injected dependencies.
          *
@@ -162,6 +165,22 @@ class FileService
          * @brief Validates a daily log file name (YYYYMMDD.log).
          */
         static bool is_log_file_name(const char* name);
+
+        /**
+         * @brief Derives the sanitized download filename from a path.
+         *
+         * Takes the basename (the portion after the last '/'), then
+         * replaces quotes, backslashes, and control characters with '_'
+         * so the value stays well-formed when embedded in a
+         * Content-Disposition header. Longer-than-buffer names are
+         * truncated.
+         *
+         * @param path     File path to derive the filename from.
+         * @param out      Output buffer for the filename.
+         * @param out_size Size of the output buffer.
+         */
+        static void derive_download_filename(const char* path, char* out,
+                                             size_t out_size);
 
         // ============================================================
         // Listing / tail builders (shared by command and routes)

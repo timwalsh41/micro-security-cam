@@ -202,11 +202,18 @@ class RequestRef
          * @param content_type MIME type string.
          * @param total_len    Total response body length in bytes.
          * @param filler       Body chunk producer.
+         * @param filename     Optional download filename; when supplied,
+         *                     the response carries a
+         *                     "Content-Disposition: attachment;
+         *                     filename=\"<filename>\"" header so the
+         *                     client saves the transfer under the file's
+         *                     real name.
          * @return true if the response was attached.
          */
         virtual bool send_data_response(const char* content_type,
                                         size_t total_len,
-                                        DataFiller filler) = 0;
+                                        DataFiller filler,
+                                        const char* filename = nullptr) = 0;
 };
 
 /**

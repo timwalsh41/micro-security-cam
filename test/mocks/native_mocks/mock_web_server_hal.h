@@ -84,6 +84,8 @@ class MockRequestRef : public hal::RequestRef
             std::string content_type;
             size_t total_len{0};
             hal::DataFiller filler;
+            /** Download filename supplied by the handler (empty if none). */
+            std::string m_filename;
             /** Body collected from the filler at attach time. */
             std::string body;
             /** Set true when the filler produced short or long output. */
@@ -216,7 +218,8 @@ class MockRequestRef : public hal::RequestRef
 
         bool send_data_response(const char* content_type,
                                 size_t total_len,
-                                hal::DataFiller filler) override
+                                hal::DataFiller filler,
+                                const char* filename) override
         {
             if (!send_data_result || content_type == nullptr || !filler)
             {
@@ -227,6 +230,7 @@ class MockRequestRef : public hal::RequestRef
             rec.content_type = content_type;
             rec.total_len = total_len;
             rec.filler = filler;
+            rec.m_filename = (filename != nullptr) ? filename : "";
 
             // Collect the body at attach time: pull chunks with a
             // bounded buffer exactly as the transport would, then keep

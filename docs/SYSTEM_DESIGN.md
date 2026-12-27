@@ -162,7 +162,7 @@ classDiagram
             +auth_header() : const char*
             +send(code, content_type, content)
             +send_stream_response(channel, boundary, on_end) : bool
-            +send_data_response(content_type, total_len, filler) : bool
+            +send_data_response(content_type, total_len, filler, filename = nullptr) : bool
         }
         class StreamFrameChannel {
             +push_part(data, len) : bool
@@ -452,6 +452,7 @@ classDiagram
             +is_valid_path(path) : bool$
             +is_allowed_listing_dir(dir) : bool$
             +is_allowed_download_path(path) : bool$
+            +derive_download_filename(path, out, out_size)$
             +build_listing_json(dir, start, buf, max_len) : size_t
             -check_auth(request) : bool
         }
@@ -937,7 +938,7 @@ Each request is represented by a per-request `RequestRef` object that provides a
 | `send(code, type, content)` | Send a complete response (string body) |
 | `send(code, type, data, len)` | Send a complete response (binary body) |
 | `send_stream_response(channel, boundary, on_end)` | Attach a live multipart streaming response to the request: the transport writes the HTTP headers, pulls pre-formatted multipart parts from `channel` under framework flow control, and fires `on_end` when the response is destroyed (used by the `/stream` MJPEG endpoint) |
-| `send_data_response(content_type, total_len, filler)` | Attach a pull-driven response with known length: the transport sends headers with the content type and total length, then pulls body chunks from `filler(buf, max_len, offset)` under framework flow control until `total_len` bytes have been produced (the filler returns 0 on error or completion). Each filler invocation must be a short self-contained operation — used by the `/download` and `/log` endpoints to issue one bounded, CS-arbitrated SD read per chunk |
+| `send_data_response(content_type, total_len, filler, filename = nullptr)` | Attach a pull-driven response with known length: the transport sends headers with the content type and total length, then pulls body chunks from `filler(buf, max_len, offset)` under framework flow control until `total_len` bytes have been produced (the filler returns 0 on error or completion). Each filler invocation must be a short self-contained operation — used by the `/download` and `/log` endpoints to issue one bounded, CS-arbitrated SD read per chunk. When `filename` is supplied, the response carries a `Content-Disposition: attachment; filename="<filename>"` header so the client saves the transfer under the file's real name |
 
 **ESP32 Implementation**: `WebServerHalImpl` (`src/hal/web_server_hal_impl.cpp`) wraps `ESPAsyncWebServer` (`AsyncWebServer` library), instantiating the server via `new`. Registrations made before the server exists are buffered and attached to the route table before `begin()`, so the server never serves a request with a partial route table. Routes are registered with lambdas that construct a temporary `AsyncRequestRef` (wrapping `AsyncWebServerRequest*`) and forward it to the registered `std::function` handler. `AsyncRequestRef` stores query parameters per name in a `RequestArgStore` (`include/hal/request_arg_store.h`, platform-agnostic and covered by native tests), so every pointer returned by `arg()` stays valid while further parameters are read; `form_value()` keeps its own separate scratch buffer for full-configuration payloads.
 
@@ -1483,7 +1484,7 @@ SD file browsing, download, and log viewing. Owns the `LIST_FILES` (0x40) dispat
 |----------|----------|
 | `LIST_FILES` (0x40) | Payload `"<dir>[ <start>]"` (empty = SD root). Builds one listing page into the dispatch response buffer. Shared by the serial `FILES` command and the web `cmd=files` mapping. |
 | `GET /files?dir=&start=` | Same listing builder over HTTP; 503 when the card is unavailable, 403 for non-allowlisted directories. |
-| `GET /download?path=` | Validates the path against the allowlist, refuses the active clip (409) and missing files (404), stats the file, and attaches a `send_data_response()` with `application/octet-stream`; the filler re-verifies the active clip on every chunk and stops the transfer if the requested path became the clip being recorded mid-transfer, and issues one `read_at_sync()` transaction per chunk, bounded by `DOWNLOAD_CHUNK_SIZE` (4096 bytes) so a download interlaces bounded CS-arbitrated reads with recording writes (recording FPS may dip during downloads — accepted behavior). |
+| `GET /download?path=` | Validates the path against the allowlist, refuses the active clip (409) and missing files (404), stats the file, derives the sanitized basename of the path, and attaches a `send_data_response()` with `application/octet-stream` carrying `Content-Disposition: attachment; filename="<basename>"`; the filler re-verifies the active clip on every chunk and stops the transfer if the requested path became the clip being recorded mid-transfer, and issues one `read_at_sync()` transaction per chunk, bounded by `DOWNLOAD_CHUNK_SIZE` (4096 bytes) so a download interlaces bounded CS-arbitrated reads with recording writes (recording FPS may dip during downloads — accepted behavior). |
 | `GET /logs?start=` | Listing JSON of `/logs` (log files with sizes), paginated like `/files`. |
 | `GET /log?file=YYYYMMDD.log` | Tail-limited log view (`text/plain`): serves at most the last `LOG_TAIL_MAX_BYTES` (16384 bytes) so long-lived logs cannot grow the response unboundedly. 404 for missing files, 403 for names outside the `YYYYMMDD.log` pattern. |
 
