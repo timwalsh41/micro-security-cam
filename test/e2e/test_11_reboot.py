@@ -31,14 +31,14 @@ BOOT_POLL_S = 3.0
 # one to round-trip: that proves the NVS write/load path end to end
 # while tolerating SD-pinned keys. A key with no safe distinct value
 # for the current device state is dropped from that set for the run.
-PERSISTENCE_KEYS = ("camera.jpeg_quality", "logging.retention_days")
+PERSISTENCE_KEYS = ("camera.jpeg_quality", "logging.sd_retention_days")
 
 
 def _changed_value(key, original):
     """A value distinct from the original for round-trip comparison,
     or None when the key offers no safe distinct value.
 
-    For ``logging.retention_days`` the value only ever lengthens the
+    For ``logging.sd_retention_days`` the value only ever lengthens the
     retention window: a transiently shortened window could expire
     baseline logs on the card when the reboot-triggered retention pass
     runs. At the valid maximum (255) no larger value exists, so None
@@ -235,7 +235,8 @@ def test_sd_true_boot_log_survives_set_time(client, guard, reboot_available):
     if not client.status().get("sd"):
         pytest.skip("SD card unavailable; boot-log retention not testable")
 
-    retention_days = int(client.config_get_value("logging.retention_days"))
+    retention_days = int(
+        client.config_get_value("logging.sd_retention_days"))
     now = int(time.time())
     cutoff_date = time.strftime("%Y%m%d",
                                 time.gmtime(now - retention_days * 86400))

@@ -146,7 +146,8 @@ def test_log_rotation_advances_to_a_new_date_file(client, guard, capture_ready):
     # The advance triggers the firmware's retention pass with cutoff
     # advanced_date - retention_days; refuse when that pass would delete
     # device log data the suite cannot restore.
-    retention_days = int(client.config_get_value("logging.retention_days"))
+    retention_days = int(
+        client.config_get_value("logging.sd_retention_days"))
     cutoff_date = _date_str(
         _date_unix(today) + (2 - retention_days) * DAY_S
     )
@@ -157,7 +158,7 @@ def test_log_rotation_advances_to_a_new_date_file(client, guard, capture_ready):
            for date in existing_dates):
         pytest.skip(
             f"the advance would expire logs dated before {cutoff_date} "
-            "(logging.retention_days=" + str(retention_days) + "); the "
+            "(logging.sd_retention_days=" + str(retention_days) + "); the "
             "retention pass would delete device data the suite cannot "
             "restore"
         )
@@ -195,7 +196,8 @@ def test_log_retention_deletes_expired_suite_log(client, guard, capture_ready):
         pytest.skip(capture_ready)
     today = guard.device_date()
     today_unix = _date_unix(today)
-    retention_days = int(client.config_get_value("logging.retention_days"))
+    retention_days = int(
+        client.config_get_value("logging.sd_retention_days"))
 
     names = _log_names(client)
     if names is None or not names:
