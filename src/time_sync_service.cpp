@@ -21,11 +21,7 @@ TimeSyncService::TimeSyncService(hal::SntpHal& sntp, ITimeService& time,
 void TimeSyncService::start_auto_sync(NtpMode mode, const char* server)
 {
     m_mode = mode;
-    if (server != nullptr && server[0] != '\0')
-    {
-        strncpy(m_server, server, sizeof(m_server) - 1);
-        m_server[sizeof(m_server) - 1] = '\0';
-    }
+    set_server(server);
 
     if (m_mode == NtpMode::OFF)
     {
@@ -70,19 +66,19 @@ void TimeSyncService::tick()
 // On-demand sync
 // ============================================================
 
-bool TimeSyncService::sync_now(const char* server)
+bool TimeSyncService::sync_now()
 {
-    if (server != nullptr && server[0] != '\0')
-    {
-        strncpy(m_server, server, sizeof(m_server) - 1);
-        m_server[sizeof(m_server) - 1] = '\0';
-    }
-
-    // An explicit ntp_sync command re-enables auto syncs.
+    // An explicit on-demand sync re-enables auto syncs.
     m_manual_override = false;
 
-    bool was_running = m_running;
-    if (!was_running && !start_sntp())
+    // A running client would otherwise wait for the next SNTP-cadence
+    // event (which can be hours away); restart it so the sync happens
+    // immediately.
+    if (m_running)
+    {
+        stop_sntp();
+    }
+    if (!start_sntp())
     {
         m_log.error(SUBSYSTEM, "On-demand NTP sync failed to start");
         return false;
@@ -131,8 +127,8 @@ void TimeSyncService::note_manual_time_set()
     // A running background client would re-sync over the user-set time.
     stop_sntp();
 
-    m_log.info(SUBSYSTEM, "Manual set_time override - "
-               "NTP auto syncs suppressed until reboot or ntp_sync");
+    m_log.info(SUBSYSTEM, "Manual time override - "
+               "NTP auto syncs suppressed until an on-demand sync");
 }
 
 bool TimeSyncService::is_auto_sync_suppressed() const
@@ -143,6 +139,16 @@ bool TimeSyncService::is_auto_sync_suppressed() const
 // ============================================================
 // Internals
 // ============================================================
+
+void TimeSyncService::set_server(const char* server)
+{
+    if (server == nullptr || server[0] == '\0')
+    {
+        return;
+    }
+    strncpy(m_server, server, sizeof(m_server) - 1);
+    m_server[sizeof(m_server) - 1] = '\0';
+}
 
 void TimeSyncService::apply_sync(uint32_t epoch)
 {

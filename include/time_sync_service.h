@@ -13,12 +13,9 @@
  * Wraps the platform SNTP client behind three config-driven modes:
  * off (never auto-syncs), startup (auto-syncs once after boot, then
  * stops), and continuous (auto-syncs and re-syncs on the SNTP cadence).
- * Every applied sync routes through TimeService::set_unix_offset(), the
- * same path as the set_time command, so downstream gates keyed on
- * is_time_set() (e.g. SD logging) open identically.
  *
- * A manual set_time wins: it suppresses subsequent auto syncs until
- * reboot or an explicit on-demand sync.
+ * A manual override suppresses auto syncs until an explicit on-demand
+ * sync clears it.
  */
 class TimeSyncService
 {
@@ -43,8 +40,8 @@ class TimeSyncService
          * @brief Starts the configured auto-sync mode; call once after
          *        the network is up.
          *
-         * In off mode this is a no-op. A pending manual set_time
-         * override (user override wins) also suppresses the start.
+         * In off mode this is a no-op. A pending manual override also
+         * suppresses the start.
          *
          * @param mode   Configured NTP mode.
          * @param server Configured NTP server host name.
@@ -62,33 +59,32 @@ class TimeSyncService
         void tick();
 
         /**
-         * @brief Runs an on-demand sync (ntp_sync command).
+         * @brief Runs an on-demand sync.
          *
-         * Starts the SNTP client if it is not running, waits up to
-         * SYNC_TIMEOUT_MS for a completed sync, and applies it. An
-         * explicit command clears a pending manual set_time override,
+         * Restarts the SNTP client if it is already running so the
+         * sync happens immediately instead of on the next SNTP
+         * cadence, waits up to SYNC_TIMEOUT_MS for a completed sync,
+         * and applies it. Clears a pending manual override,
          * re-enabling auto syncs. In continuous mode the client keeps
          * running afterwards; in every other mode it is stopped so the
          * configured mode keeps full control.
          *
-         * @param server Server to sync against; nullptr/empty keeps
-         *               the configured server.
          * @return true if a sync completed and was applied.
          */
-        bool sync_now(const char* server);
+        bool sync_now();
 
         /**
-         * @brief Records a manual set_time command.
+         * @brief Records a manual time override.
          *
-         * Suppresses subsequent auto syncs until reboot or an explicit
+         * Suppresses subsequent auto syncs until an explicit
          * sync_now() call, and stops a running SNTP client so a
          * background re-sync cannot revert the user-set time.
          */
         void note_manual_time_set();
 
         /**
-         * @brief Returns whether auto syncs are currently suppressed by
-         *        a manual set_time override.
+         * @brief Returns whether auto syncs are currently suppressed
+         *        by a manual override.
          */
         bool is_auto_sync_suppressed() const;
 
@@ -105,8 +101,13 @@ class TimeSyncService
         bool m_manual_override{false};
 
         /**
-         * @brief Applies a completed sync event through the same
-         *        time-set path as the set_time command.
+         * @brief Copies a non-empty server name into the configured
+         *        server buffer; nullptr/empty leaves it unchanged.
+         */
+        void set_server(const char* server);
+
+        /**
+         * @brief Applies a completed sync event to the time service.
          */
         void apply_sync(uint32_t epoch);
 

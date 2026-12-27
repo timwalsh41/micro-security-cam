@@ -213,7 +213,7 @@ void test_manual_set_time_stops_running_continuous_sync()
 }
 
 /**
- * @brief An explicit ntp_sync command clears the suppression so auto
+ * @brief An explicit on-demand sync clears the suppression so auto
  *        syncs resume afterwards.
  */
 void test_sync_now_clears_suppression()
@@ -221,12 +221,10 @@ void test_sync_now_clears_suppression()
     Fixture f;
 
     f.svc.note_manual_time_set();
-    f.sntp.push_sync_event(1700000000);
-    TEST_ASSERT_TRUE(f.svc.sync_now("pool.ntp.org"));
-    TEST_ASSERT_FALSE(f.svc.is_auto_sync_suppressed());
-
     f.svc.start_auto_sync(NtpMode::STARTUP, "pool.ntp.org");
-    TEST_ASSERT_EQUAL_INT(2, f.sntp.start_call_count);
+    f.sntp.push_sync_event(1700000000);
+    TEST_ASSERT_TRUE(f.svc.sync_now());
+    TEST_ASSERT_FALSE(f.svc.is_auto_sync_suppressed());
 }
 
 // ============================================================
@@ -243,7 +241,7 @@ void test_sync_now_applies_time_in_off_mode()
 
     f.svc.start_auto_sync(NtpMode::OFF, "pool.ntp.org");
     f.sntp.push_sync_event(1700000000);
-    TEST_ASSERT_TRUE(f.svc.sync_now(nullptr));
+    TEST_ASSERT_TRUE(f.svc.sync_now());
 
     TEST_ASSERT_TRUE(f.time.is_time_set());
     TEST_ASSERT_EQUAL_UINT32(1700000000, f.time.unix_now());
@@ -256,21 +254,24 @@ void test_sync_now_starts_sntp_when_not_running()
 {
     Fixture f;
 
+    f.svc.start_auto_sync(NtpMode::OFF, "pool.ntp.org");
     f.sntp.push_sync_event(1700000000);
-    f.svc.sync_now("pool.ntp.org");
+    f.svc.sync_now();
 
     TEST_ASSERT_EQUAL_INT(1, f.sntp.start_call_count);
 }
 
 /**
- * @brief sync_now() accepts an explicit server override.
+ * @brief sync_now() syncs against the server configured via
+ *        start_auto_sync() (no per-call server override).
  */
-void test_sync_now_uses_given_server()
+void test_sync_now_uses_configured_server()
 {
     Fixture f;
 
+    f.svc.start_auto_sync(NtpMode::OFF, "time.google.com");
     f.sntp.push_sync_event(1700000000);
-    f.svc.sync_now("time.google.com");
+    f.svc.sync_now();
 
     TEST_ASSERT_EQUAL_STRING("time.google.com", f.sntp.last_server);
 }
@@ -283,7 +284,47 @@ void test_sync_now_times_out_without_event()
 {
     Fixture f;
 
-    TEST_ASSERT_FALSE(f.svc.sync_now("pool.ntp.org"));
+    f.svc.start_auto_sync(NtpMode::OFF, "pool.ntp.org");
+    TEST_ASSERT_FALSE(f.svc.sync_now());
+    TEST_ASSERT_FALSE(f.time.is_time_set());
+}
+
+/**
+ * @brief sync_now() restarts an already-running SNTP client (stop
+ *        followed by start against the configured server) so the sync
+ *        happens immediately instead of on the next SNTP cadence.
+ */
+void test_sync_now_restarts_running_client()
+{
+    Fixture f;
+
+    f.svc.start_auto_sync(NtpMode::CONTINUOUS, "pool.ntp.org");
+    TEST_ASSERT_TRUE(f.sntp.started);
+
+    f.sntp.push_sync_event(1700000000);
+    TEST_ASSERT_TRUE(f.svc.sync_now());
+
+    TEST_ASSERT_EQUAL_INT(1, f.sntp.stop_call_count);
+    TEST_ASSERT_EQUAL_INT(2, f.sntp.start_call_count);
+    TEST_ASSERT_EQUAL_STRING("pool.ntp.org", f.sntp.last_server);
+    TEST_ASSERT_TRUE(f.sntp.started);
+    TEST_ASSERT_TRUE(f.time.is_time_set());
+    TEST_ASSERT_EQUAL_UINT32(1700000000, f.time.unix_now());
+}
+
+/**
+ * @brief If restarting the running client fails, sync_now() reports
+ *        failure and leaves the clock unset.
+ */
+void test_sync_now_restart_failure_returns_false()
+{
+    Fixture f;
+
+    f.svc.start_auto_sync(NtpMode::CONTINUOUS, "pool.ntp.org");
+    f.sntp.start_result = false;
+    f.sntp.push_sync_event(1700000000);
+
+    TEST_ASSERT_FALSE(f.svc.sync_now());
     TEST_ASSERT_FALSE(f.time.is_time_set());
 }
 
@@ -297,7 +338,7 @@ void test_sync_now_stops_sntp_in_off_mode()
 
     f.svc.start_auto_sync(NtpMode::OFF, "pool.ntp.org");
     f.sntp.push_sync_event(1700000000);
-    f.svc.sync_now(nullptr);
+    f.svc.sync_now();
 
     TEST_ASSERT_FALSE(f.sntp.started);
 }
@@ -312,7 +353,7 @@ void test_sync_now_keeps_sntp_running_in_continuous_mode()
 
     f.svc.start_auto_sync(NtpMode::CONTINUOUS, "pool.ntp.org");
     f.sntp.push_sync_event(1700000000);
-    TEST_ASSERT_TRUE(f.svc.sync_now(nullptr));
+    TEST_ASSERT_TRUE(f.svc.sync_now());
 
     TEST_ASSERT_TRUE(f.sntp.started);
 }
@@ -357,8 +398,10 @@ int main()
     // On-demand sync
     RUN_TEST(test_sync_now_applies_time_in_off_mode);
     RUN_TEST(test_sync_now_starts_sntp_when_not_running);
-    RUN_TEST(test_sync_now_uses_given_server);
+    RUN_TEST(test_sync_now_uses_configured_server);
     RUN_TEST(test_sync_now_times_out_without_event);
+    RUN_TEST(test_sync_now_restarts_running_client);
+    RUN_TEST(test_sync_now_restart_failure_returns_false);
     RUN_TEST(test_sync_now_stops_sntp_in_off_mode);
     RUN_TEST(test_sync_now_keeps_sntp_running_in_continuous_mode);
 

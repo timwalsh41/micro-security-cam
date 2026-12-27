@@ -457,7 +457,7 @@ CommandResult SystemOrchestrator::handle_ntp_sync(
     const uint8_t* /* payload */, size_t /* len */,
     uint8_t* response, size_t& responseLen)
 {
-    bool synced = m_time_sync.sync_now(nullptr);
+    bool synced = m_time_sync.sync_now();
 
     int written = snprintf(
         reinterpret_cast<char*>(response),
