@@ -3,7 +3,8 @@
 Provides:
   ``client`` — the device HTTP client, built from the environment
                (``CAM_HOST``, ``CAM_PASSWORD``), including a fail-fast
-               reachability check and the build-identity preflight.
+               reachability check, the build-identity preflight, and
+               host wall-clock sync.
   ``guard``  — session state snapshot/restore: wall clock, recording
                and streaming state, changed config keys, and the
                baseline file/log inventory.
@@ -126,9 +127,10 @@ def probe_capture_wedge(client):
         client.control("stream_start")
     return False
 
-# Per-day photo path shape, for the capture-pipeline probe below.
+# Per-day photo path shape, for the capture-pipeline probe below. A
+# name collision takes a serial suffix before the extension (``_1.jpg``).
 PHOTO_PATH_RE = re.compile(
-    r"^/(?P<date>\d{8})/(?P=date)_(?P<hhmmss>\d{6})\.jpg$"
+    r"^/(?P<date>\d{8})/(?P=date)_(?P<hhmmss>\d{6})(?:_\d+)?\.jpg$"
 )
 LOG_FILE_RE = re.compile(r"^\d{8}\.log$")
 
@@ -228,11 +230,15 @@ _FIRST_WEDGE = {"wall_clock": None, "uptime_ms": None}
 
 
 def parse_photo_path(path):
-    """Split ``/YYYYMMDD/YYYYMMDD_HHMMSS.jpg`` into (date, hhmmss)."""
+    """Split ``/YYYYMMDD/YYYYMMDD_HHMMSS[_N].jpg`` into (date, hhmmss).
+
+    A collision suffix (``_1``, ``_2``, ...) is ignored.
+    """
     match = PHOTO_PATH_RE.match(path)
     if not match:
         raise AssertionError(
-            f"photo path {path!r} does not match /YYYYMMDD/YYYYMMDD_HHMMSS.jpg"
+            f"photo path {path!r} does not match "
+            "/YYYYMMDD/YYYYMMDD_HHMMSS[_N].jpg"
         )
     return match.group("date"), match.group("hhmmss")
 
@@ -273,6 +279,10 @@ def client(request):
     Connection settings come from the environment only: ``CAM_HOST``
     and ``CAM_PASSWORD`` are required (an empty ``CAM_PASSWORD`` is
     legitimate for a device without a configured web password).
+
+    After the reachability and build preflights, the device wall clock
+    is set to host time so captures after a flash or reboot (which
+    leaves the clock at the epoch) are clock-dated.
     """
     host = os.environ.get("CAM_HOST", "")
     password = os.environ.get("CAM_PASSWORD")
@@ -310,6 +320,7 @@ def client(request):
 
     _capture_pipeline_preflight(cli)
     _version_preflight(cli)
+    cli.set_time(int(time.time()))
     return cli
 
 
@@ -476,7 +487,7 @@ class StateGuard:
     """Tracks and restores device state touched by the suite.
 
     Restore order at session teardown:
-      1. wall clock (after any time-advance test, real time is restored)
+      1. wall clock (always restored to real time)
       2. recording/streaming started by tests (stopped)
       3. every config key a test changed (live config values)
     Created files are inventoried and reported; the firmware exposes no
@@ -486,7 +497,6 @@ class StateGuard:
     def __init__(self, client):
         self.m_client = client
         self.m_config_originals = {}
-        self.m_time_advanced = False
         self.m_started_recording = False
         self.m_started_streaming = False
         self.m_created_files = []
@@ -521,7 +531,6 @@ class StateGuard:
 
     def advance_time(self, unix_ts):
         """Set the device wall clock; the real time is restored at teardown."""
-        self.m_time_advanced = True
         self.m_client.set_time(unix_ts)
 
     def start_recording(self):
@@ -579,11 +588,10 @@ class StateGuard:
     # ---------------------------------------------------------
     def restore(self):
         """Restore everything the suite changed; never raises."""
-        if self.m_time_advanced:
-            try:
-                self.m_client.set_time(int(time.time()))
-            except camclient.CamClientError as e:
-                print(f"\nWARNING: could not restore wall clock: {e}\n")
+        try:
+            self.m_client.set_time(int(time.time()))
+        except camclient.CamClientError as e:
+            print(f"\nWARNING: could not restore wall clock: {e}\n")
 
         if self.m_started_recording:
             try:

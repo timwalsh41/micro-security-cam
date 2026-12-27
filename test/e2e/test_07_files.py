@@ -120,7 +120,7 @@ def test_download_active_clip_refused_while_recording(client, guard, capture_rea
     """The clip being recorded is refused with 409 until it closes."""
     if capture_ready:
         pytest.skip(capture_ready)
-    from test_03_record import _shift_hhmmss
+    from test_03_record import _candidate_clip_paths
 
     status = client.status()
     if not status["sd"]:
@@ -132,10 +132,7 @@ def test_download_active_clip_refused_while_recording(client, guard, capture_rea
 
     guard.start_recording()
     try:
-        candidates = [
-            f"/{date}/{date}_{_shift_hhmmss(hhmmss, k)}.avi"
-            for k in range(4)
-        ]
+        candidates = _candidate_clip_paths(client, date, hhmmss)
         seen_codes = []
         refused = False
         for path in candidates:
