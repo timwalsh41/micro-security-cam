@@ -187,6 +187,12 @@ def test_after_set_time_cold_boot_gating(client, guard, reboot_available):
     if not client.status().get("sd"):
         pytest.skip("SD card unavailable; cold-boot gating not testable")
 
+    # Pin NTP auto sync off for the boot under test: a successful
+    # startup sync would set the clock and open the gate without any
+    # set_time command, hiding the gate this test exists to observe.
+    # (guard restores the original at session teardown.)
+    guard.set_config("time.ntp_mode", "off")
+
     # Snapshot the inventory before the reboot so the boot-time write
     # window is inside the checked span; drain a flush cadence first so
     # in-flight writes from the running session land in the baseline.
@@ -253,6 +259,10 @@ def test_sd_true_boot_log_survives_set_time(client, guard, reboot_available):
     time.sleep(3)
     before = _require_log_sizes(client, "boot-growth baseline")
 
+    # Pin NTP auto sync off for the boot under test: this test premises
+    # that boot-period lines land in the unset-clock 1970 log file, and
+    # a successful startup sync would date them before set_time.
+    guard.set_config("time.ntp_mode", "off")
     guard.set_config("logging.sd_enabled", "true")
     client.config_save("nvs")
     try:

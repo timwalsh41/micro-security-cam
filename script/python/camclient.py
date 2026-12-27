@@ -289,6 +289,32 @@ class CamClient:
         self.assert_result_ok(data, "set_time")
         return data
 
+    def ntp_sync(self, timeout=None):
+        """GET /control?cmd=ntp_sync — on-demand NTP time sync.
+
+        Returns the parsed response payload: ``{"synced": bool,
+        "time": unix}`` on a completed or attempted sync. Raises
+        :class:`CamEndpointUnavailable` while the flashed firmware
+        lacks the command (its unknown-command fallback answers with
+        the status telemetry), and :class:`CamCommandError` on an
+        explicit error envelope.
+        """
+        resp = self.control_raw("ntp_sync", timeout=timeout)
+        if resp.status != 200:
+            raise CamEndpointUnavailable(
+                f"ntp_sync endpoint returned HTTP {resp.status}"
+            )
+        data = resp.json()
+        if _is_status_fallback(data):
+            raise CamEndpointUnavailable(
+                "ntp_sync endpoint not present in the flashed firmware"
+            )
+        if _is_error_envelope(data):
+            raise CamCommandError(
+                f"ntp_sync failed: {data!r}", code=data.get("code")
+            )
+        return data
+
     def files(self, dir="", start=0, timeout=None):
         """GET /files?dir=&start= — directory listing JSON."""
         extra = {}
