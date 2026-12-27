@@ -15,6 +15,16 @@ enum class SdEnabledMode : uint8_t
 };
 
 /**
+ * @brief Enum for automatic NTP time synchronization modes.
+ */
+enum class NtpMode : uint8_t
+{
+    OFF,        // Never auto-syncs (default; preserves manual set_time workflow)
+    STARTUP,    // Auto-syncs once after boot, then stops
+    CONTINUOUS  // Auto-syncs and re-syncs on the SNTP cadence
+};
+
+/**
  * @file ini_parser.h
  * @brief INI-style configuration file parser and data structures.
  *
@@ -135,6 +145,17 @@ struct ConfigData
     };
 
     LoggingConfig logging;
+
+    /**
+     * @brief Network time synchronization configuration.
+     */
+    struct TimeConfig
+    {
+        NtpMode ntp_mode{NtpMode::OFF};
+        char ntp_server[CONFIG_FIELD_MAX_LENGTH]{"pool.ntp.org"};
+    };
+
+    TimeConfig time;
 };
 
 /**
@@ -292,6 +313,18 @@ class IniParser
          * @return Parsed SdEnabledMode value.
          */
         static SdEnabledMode get_sd_enabled_val(const char* val_start, size_t val_len);
+
+        /**
+         * @brief Parses a value as an NtpMode.
+         *
+         * Accepts "off", "startup", "continuous" (case-insensitive).
+         * Defaults to OFF on unrecognized value.
+         *
+         * @param val_start Pointer to the start of the value.
+         * @param val_len   Length of the value.
+         * @return Parsed NtpMode value.
+         */
+        static NtpMode get_ntp_mode_val(const char* val_start, size_t val_len);
 };
 
 #endif // INI_PARSER_H

@@ -766,6 +766,111 @@ void test_logging_sd_enabled_case_insensitive()
 }
 
 /**
+ * @brief parse() reads all [time] keys.
+ */
+void test_time_all_keys()
+{
+    const char* ini =
+        "[time]\n"
+        "ntp_mode=startup\n"
+        "ntp_server=time.google.com\n";
+    ConfigData d = IniParser::parse(ini, strlen(ini));
+    TEST_ASSERT_EQUAL(NtpMode::STARTUP, d.time.ntp_mode);
+    TEST_ASSERT_EQUAL_STRING("time.google.com", d.time.ntp_server);
+}
+
+/**
+ * @brief parse() retains defaults for missing [time] keys.
+ */
+void test_time_partial_keys_retain_defaults()
+{
+    const char* ini = "[time]\nntp_mode=continuous\n";
+    ConfigData d = IniParser::parse(ini, strlen(ini));
+    TEST_ASSERT_EQUAL(NtpMode::CONTINUOUS, d.time.ntp_mode);
+    TEST_ASSERT_EQUAL_STRING("pool.ntp.org", d.time.ntp_server);
+}
+
+/**
+ * @brief parse() defaults ntp_mode to OFF when not specified.
+ */
+void test_time_ntp_mode_default_off()
+{
+    const char* ini = "[time]\nntp_server=pool.ntp.org\n";
+    ConfigData d = IniParser::parse(ini, strlen(ini));
+    TEST_ASSERT_EQUAL(NtpMode::OFF, d.time.ntp_mode);
+}
+
+/**
+ * @brief parse() defaults ntp_mode to OFF on an unrecognized value.
+ */
+void test_time_ntp_mode_unrecognized_defaults_to_off()
+{
+    const char* ini = "[time]\nntp_mode=sometimes\n";
+    ConfigData d = IniParser::parse(ini, strlen(ini));
+    TEST_ASSERT_EQUAL(NtpMode::OFF, d.time.ntp_mode);
+}
+
+/**
+ * @brief parse() treats ntp_mode case-insensitively.
+ */
+void test_time_ntp_mode_case_insensitive()
+{
+    const char* ini = "[time]\nntp_mode=STARTUP\n";
+    ConfigData d = IniParser::parse(ini, strlen(ini));
+    TEST_ASSERT_EQUAL(NtpMode::STARTUP, d.time.ntp_mode);
+}
+
+/**
+ * @brief parse() accepts each ntp_mode value.
+ */
+void test_time_ntp_mode_all_values()
+{
+    const char* off = "[time]\nntp_mode=off\n";
+    TEST_ASSERT_EQUAL(NtpMode::OFF,
+                      IniParser::parse(off, strlen(off)).time.ntp_mode);
+    const char* startup = "[time]\nntp_mode=startup\n";
+    TEST_ASSERT_EQUAL(NtpMode::STARTUP,
+                      IniParser::parse(startup, strlen(startup)).time.ntp_mode);
+    const char* continuous = "[time]\nntp_mode=continuous\n";
+    TEST_ASSERT_EQUAL(NtpMode::CONTINUOUS,
+                      IniParser::parse(continuous, strlen(continuous)).time.ntp_mode);
+}
+
+/**
+ * @brief serialize() emits the [time] section with the current values.
+ */
+void test_serialize_time_section()
+{
+    ConfigData d = IniParser::defaults();
+    d.time.ntp_mode = NtpMode::CONTINUOUS;
+    strcpy(d.time.ntp_server, "time.nist.gov");
+
+    char buf[1024];
+    IniParser::serialize(d, buf, sizeof(buf));
+
+    TEST_ASSERT_NOT_NULL(strstr(buf, "[time]"));
+    TEST_ASSERT_NOT_NULL(strstr(buf, "ntp_mode=continuous"));
+    TEST_ASSERT_NOT_NULL(strstr(buf, "ntp_server=time.nist.gov"));
+}
+
+/**
+ * @brief A [time] section round-trips through serialize()/parse().
+ */
+void test_time_roundtrip()
+{
+    ConfigData d = IniParser::defaults();
+    d.time.ntp_mode = NtpMode::STARTUP;
+    strcpy(d.time.ntp_server, "time.google.com");
+
+    char buf[1024];
+    IniParser::serialize(d, buf, sizeof(buf));
+    ConfigData back = IniParser::parse(buf, strlen(buf));
+
+    TEST_ASSERT_EQUAL(NtpMode::STARTUP, back.time.ntp_mode);
+    TEST_ASSERT_EQUAL_STRING("time.google.com", back.time.ntp_server);
+}
+
+/**
  * @brief parse() ignores sd_retention_days below the valid range.
  */
 void test_logging_retention_days_zero_ignored()
@@ -1194,6 +1299,14 @@ int main(int argc, char** argv)
     RUN_TEST(test_logging_retention_days_256_ignored);
     RUN_TEST(test_logging_retention_days_boundaries_accepted);
 
+    // Time section parsing
+    RUN_TEST(test_time_all_keys);
+    RUN_TEST(test_time_partial_keys_retain_defaults);
+    RUN_TEST(test_time_ntp_mode_default_off);
+    RUN_TEST(test_time_ntp_mode_unrecognized_defaults_to_off);
+    RUN_TEST(test_time_ntp_mode_case_insensitive);
+    RUN_TEST(test_time_ntp_mode_all_values);
+
     // Camera section parsing — rotation
     RUN_TEST(test_camera_rotation_180_parsed);
     RUN_TEST(test_camera_rotation_0_parsed);
@@ -1210,6 +1323,10 @@ int main(int argc, char** argv)
     RUN_TEST(test_serialize_buffer_too_small_returns_bytes_needed);
     RUN_TEST(test_serialize_null_buffer_returns_bytes_needed);
     RUN_TEST(test_serialize_all_fields_present);
+
+    // Time section serialization
+    RUN_TEST(test_serialize_time_section);
+    RUN_TEST(test_time_roundtrip);
 
     return UNITY_END();
 }

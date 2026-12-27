@@ -80,6 +80,23 @@ SdEnabledMode IniParser::get_sd_enabled_val(const char* val_start, size_t val_le
     return SdEnabledMode::AFTER_SET_TIME;
 }
 
+NtpMode IniParser::get_ntp_mode_val(const char* val_start, size_t val_len)
+{
+    if (val_len == 3 && strncasecmp(val_start, "off", 3) == 0)
+    {
+        return NtpMode::OFF;
+    }
+    if (val_len == 7 && strncasecmp(val_start, "startup", 7) == 0)
+    {
+        return NtpMode::STARTUP;
+    }
+    if (val_len == 10 && strncasecmp(val_start, "continuous", 10) == 0)
+    {
+        return NtpMode::CONTINUOUS;
+    }
+    return NtpMode::OFF;
+}
+
 ConfigData IniParser::parse(const char* content, size_t length)
 {
     return parse_into(ConfigData{}, content, length);
@@ -108,7 +125,8 @@ ConfigData IniParser::parse_into(ConfigData config,
         WEB,
         CAMERA,
         VIDEO,
-        LOGGING
+        LOGGING,
+        TIME
     };
 
     Section current_section = Section::NONE;
@@ -196,6 +214,10 @@ ConfigData IniParser::parse_into(ConfigData config,
                 else if (section_len == 7 && strncasecmp(p, "logging", 7) == 0)
                 {
                     current_section = Section::LOGGING;
+                }
+                else if (section_len == 4 && strncasecmp(p, "time", 4) == 0)
+                {
+                    current_section = Section::TIME;
                 }
                 else
                 {
@@ -410,6 +432,18 @@ ConfigData IniParser::parse_into(ConfigData config,
                     }
                     break;
                 }
+                case Section::TIME:
+                {
+                    if (key_match(key_start, key_len, "ntp_mode"))
+                    {
+                        config.time.ntp_mode = get_ntp_mode_val(val_start, val_len);
+                    }
+                    else if (key_match(key_start, key_len, "ntp_server"))
+                    {
+                        get_string_val(val_start, val_len, config.time.ntp_server, CONFIG_FIELD_MAX_LENGTH);
+                    }
+                    break;
+                }
                 case Section::NONE:
                     break;
             }
@@ -558,6 +592,20 @@ size_t IniParser::serialize(const ConfigData& data,
     snprintf(num_buf, sizeof(num_buf), "%u", data.logging.sd_retention_days);
     write("sd_retention_days=");
     write(num_buf);
+    write("\n");
+
+    // [time]
+    write("[time]\n");
+    write("ntp_mode=");
+    switch (data.time.ntp_mode)
+    {
+        case NtpMode::OFF:        write("off"); break;
+        case NtpMode::STARTUP:    write("startup"); break;
+        case NtpMode::CONTINUOUS: write("continuous"); break;
+    }
+    write("\n");
+    write("ntp_server=");
+    write(data.time.ntp_server);
     write("\n");
 
     // Null-terminate if buffer has room
