@@ -13,6 +13,7 @@
 #include "hal/nvs_hal_impl.h"
 #include "hal/timer_hal_impl.h"
 #include "hal/restart_hal_impl.h"
+#include "hal/sntp_hal_impl.h"
 #include "hal/gpio_hal.h"
 #include "hal/hardware_peripheral_manager_impl.h"
 #include "hal/mic_hal_impl.h"
@@ -35,6 +36,7 @@
 #include "serial_command_transport.h"
 #include "system_orchestrator.h"
 #include "stream_service.h"
+#include "time_sync_service.h"
 #include "version.h"
 #include <memory>
 
@@ -209,6 +211,11 @@ public:
                           m_config_service.config().ap,
                           30);
 
+        // --- Start NTP auto sync per the configured mode ---
+        // Runs after WiFi STA is up; off mode just records the server.
+        m_time_sync.start_auto_sync(m_config_service.config().time.ntp_mode,
+                                    m_config_service.config().time.ntp_server);
+
         // --- Initialize orchestrator (registers commands and the /stream route) ---
         m_system_orchestrator.init();
 
@@ -244,6 +251,10 @@ public:
     {
         // Poll command transports (web, serial)
         m_command_handler.tick();
+
+        // NTP time sync (applies completed SNTP events; startup mode
+        // stops the client after the first successful sync)
+        m_time_sync.tick();
 
         // Orchestrator tick (schedule evaluation, mode transitions)
         m_system_orchestrator.tick();
@@ -346,12 +357,14 @@ private:
     StreamService m_stream_service{m_logger};
     FileService m_file_service{m_sd_controller, m_command_handler, m_logger};
     hal::RestartHalImpl m_restart_hal;
+    hal::SntpHalImpl m_sntp_hal;
+    TimeSyncService m_time_sync{m_sntp_hal, m_real_time, m_logger};
     SystemOrchestrator m_system_orchestrator{
         m_video_controller, m_camera_ctrl, m_command_handler,
         m_real_time, m_config_service, m_logger,
         m_stream_service, m_web_server_hal_impl,
         m_sd_controller, m_nvs_hal_impl, m_restart_hal, m_hw_periph,
-        m_wifi_service};
+        m_wifi_service, m_time_sync};
 
     // --- Global state variables ---
     millis_t m_last_log_heartbeat_time_ms = 0;

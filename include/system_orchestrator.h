@@ -18,6 +18,7 @@
 
 /** Forward declarations. */
 class StreamService;
+class TimeSyncService;
 
 /**
  * @file system_orchestrator.h
@@ -53,6 +54,8 @@ class SystemOrchestrator
          *                   temperature telemetry.
          * @param wifi       Reference to WifiService for the local IP
          *                   reported in GET_STATUS.
+         * @param time_sync Reference to TimeSyncService for NTP time
+         *                   synchronization and the set_time override.
          */
         SystemOrchestrator(VideoController& video,
                            CameraController& camera,
@@ -66,7 +69,8 @@ class SystemOrchestrator
                            hal::NvsHal& nvs,
                            hal::RestartHal& restart,
                            IHardwarePeripheralManager& hw_periph,
-                           WifiService& wifi);
+                           WifiService& wifi,
+                           TimeSyncService& time_sync);
 
         /**
          * @brief Initializes the orchestrator.
@@ -112,6 +116,7 @@ class SystemOrchestrator
         hal::RestartHal& m_restart;
         IHardwarePeripheralManager& m_hw_periph;
         WifiService& m_wifi;
+        TimeSyncService& m_time_sync;
 
         /** Latched SD availability snapshot from init(). */
         bool m_sd_available{false};
@@ -156,6 +161,8 @@ class SystemOrchestrator
         CommandResult handle_take_photo(const uint8_t* payload, size_t len,
                                         uint8_t* response, size_t& responseLen);
         CommandResult handle_set_time(const uint8_t* payload, size_t len,
+                                      uint8_t* response, size_t& responseLen);
+        CommandResult handle_ntp_sync(const uint8_t* payload, size_t len,
                                       uint8_t* response, size_t& responseLen);
         CommandResult handle_set_config(const uint8_t* payload, size_t len,
                                         uint8_t* response, size_t& responseLen);

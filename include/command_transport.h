@@ -28,6 +28,7 @@ enum class CommandCode : uint8_t
     GET_CONFIG_VALUE = 0x22,
     SET_CONFIG_VALUE = 0x23,
     SET_TIME = 0x30,
+    NTP_SYNC = 0x31,        ///< On-demand NTP time synchronization
     LIST_FILES = 0x40,      ///< JSON listing of one SD directory (paginated)
     GET_VERSION = 0x50,     ///< Firmware version string (JSON)
     REBOOT = 0x51,          ///< Deferred device restart

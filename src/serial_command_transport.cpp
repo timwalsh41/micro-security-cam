@@ -327,6 +327,14 @@ bool SerialCommandTransport::parse_command(
         payload_len = 0;
         return true;
     }
+    else if (strcmp(cmd, "NTP_SYNC") == 0)
+    {
+        // No payload: the response reports the sync outcome as JSON.
+        code = CommandCode::NTP_SYNC;
+        payload = nullptr;
+        payload_len = 0;
+        return true;
+    }
     else if (strcmp(cmd, "FILES") == 0)
     {
         // Payload is the directory path with an optional start index
