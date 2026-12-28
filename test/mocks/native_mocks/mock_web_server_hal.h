@@ -57,6 +57,54 @@ class MockRequestRef : public hal::IRequestRef
         /** Simulated Basic Auth header value (with "Basic " prefix). */
         char auth_value[128]{};
 
+        /** Whether a Content-Length header was sent (0 when absent). */
+        bool content_length_present{false};
+
+        /** Declared body length when content_length_present is true. */
+        size_t content_length_value{0};
+
+        /** Registered raw body callback. */
+        hal::BodyHandler body_handler;
+
+        /** Number of on_body() registrations for the current request. */
+        int on_body_call_count{0};
+
+        /** Registered premature-disconnect callback. */
+        std::function<void()> disconnect_handler;
+
+        /** Number of on_disconnect() registrations for the current request. */
+        int on_disconnect_call_count{0};
+
+        /** Number of times simulate_disconnect() invoked the callback. */
+        int disconnect_callback_invocations{0};
+
+        /** Record of a raw body chunk delivered to the body handler. */
+        struct BodyChunkRecord
+        {
+            std::string data;
+            size_t index{0};
+            size_t total{0};
+        };
+        std::vector<BodyChunkRecord> body_chunks;
+
+        /** Concatenated bytes delivered to the body handler. */
+        std::string body_received;
+
+        /** True when BodyHandler returned false for this request. */
+        bool body_rejected{false};
+
+        /** Number of BodyHandler false returns for this request. */
+        int rejection_count{0};
+
+        /** Chunks not delivered because the body was rejected. */
+        size_t chunks_ignored_after_rejection{0};
+
+        /** True when the final route handler ran for this request. */
+        bool final_handler_invoked{false};
+
+        /** Number of error responses (status >= 400) sent for this request. */
+        int error_responses_sent{0};
+
         // ============================================================
         // Response tracking
         // ============================================================
@@ -150,9 +198,30 @@ class MockRequestRef : public hal::IRequestRef
             return auth_value;
         }
 
+        size_t content_length() const override
+        {
+            return content_length_present ? content_length_value : 0;
+        }
+
+        void on_body(hal::BodyHandler handler) override
+        {
+            body_handler = std::move(handler);
+            on_body_call_count++;
+        }
+
+        void on_disconnect(std::function<void()> handler) override
+        {
+            disconnect_handler = std::move(handler);
+            on_disconnect_call_count++;
+        }
+
         void send(int code, const char* content_type,
                   const char* content) override
         {
+            if (code >= 400)
+            {
+                error_responses_sent++;
+            }
             ResponseRecord rec;
             rec.code = code;
             rec.content_type = content_type ? content_type : "";
@@ -163,6 +232,10 @@ class MockRequestRef : public hal::IRequestRef
         void send(int code, const char* content_type,
                   const uint8_t* data, size_t len) override
         {
+            if (code >= 400)
+            {
+                error_responses_sent++;
+            }
             ResponseRecord rec;
             rec.code = code;
             rec.content_type = content_type ? content_type : "";
@@ -172,6 +245,7 @@ class MockRequestRef : public hal::IRequestRef
 
         void send_unauthorized() override
         {
+            error_responses_sent++;
             ResponseRecord rec;
             rec.code = 401;
             rec.content_type = "application/json";
@@ -271,6 +345,36 @@ class MockRequestRef : public hal::IRequestRef
             }
         }
 
+        /** @brief Simulates a premature client disconnect before final delivery. */
+        void simulate_disconnect()
+        {
+            if (disconnect_handler)
+            {
+                disconnect_callback_invocations++;
+                disconnect_handler();
+            }
+        }
+
+        /** @brief Clears per-request response and body-tracking state. */
+        void reset_request_state()
+        {
+            responses.clear();
+            stream_responses.clear();
+            data_responses.clear();
+            body_chunks.clear();
+            body_received.clear();
+            body_handler = nullptr;
+            disconnect_handler = nullptr;
+            on_body_call_count = 0;
+            on_disconnect_call_count = 0;
+            disconnect_callback_invocations = 0;
+            body_rejected = false;
+            rejection_count = 0;
+            chunks_ignored_after_rejection = 0;
+            final_handler_invoked = false;
+            error_responses_sent = 0;
+        }
+
         // ============================================================
         // Helper methods for test setup
         // ============================================================
@@ -287,6 +391,13 @@ class MockRequestRef : public hal::IRequestRef
                     sizeof(args[arg_count].value) - 1);
             args[arg_count].value[sizeof(args[arg_count].value) - 1] = '\0';
             arg_count++;
+        }
+
+        /** Configure a simulated Content-Length header. */
+        void set_content_length(size_t length)
+        {
+            content_length_present = true;
+            content_length_value = length;
         }
 
         /** Configure a simulated header. */
@@ -439,16 +550,97 @@ class MockWebServerHal : public hal::WebServerHal
          */
         bool simulate_request(const char* uri, hal::HttpMethod method)
         {
-            // Clear responses from any previous simulation
-            mock_request.responses.clear();
-            mock_request.stream_responses.clear();
-            mock_request.data_responses.clear();
+            mock_request.reset_request_state();
+
+            for (auto& route : registered_routes)
+            {
+                if (route.uri == uri && route.method == method)
+                {
+                    mock_request.final_handler_invoked = true;
+                    route.handler(mock_request);
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        /**
+         * @brief Simulates a raw-body request delivered in ordered chunks.
+         *
+         * Runs the matching route handler (so it can register on_body() and
+         * on_disconnect()), delivers each chunk with index/total, then runs
+         * the final route handler unless the body handler rejected it.
+         *
+         * @param uri     Request URI to match.
+         * @param method  HTTP method to match.
+         * @param chunks  Ordered body chunks (binary-safe).
+         * @return true if a handler was found and invoked.
+         */
+        bool simulate_body_request(const char* uri, hal::HttpMethod method,
+                                   const std::vector<std::string>& chunks)
+        {
+            mock_request.reset_request_state();
 
             for (auto& route : registered_routes)
             {
                 if (route.uri == uri && route.method == method)
                 {
                     route.handler(mock_request);
+
+                    size_t total = 0;
+                    if (mock_request.content_length_present)
+                    {
+                        total = mock_request.content_length_value;
+                    }
+                    else
+                    {
+                        for (const std::string& chunk : chunks)
+                        {
+                            total += chunk.size();
+                        }
+                    }
+
+                    size_t index = 0;
+                    for (const std::string& chunk : chunks)
+                    {
+                        if (mock_request.body_rejected ||
+                            mock_request.error_responses_sent > 0 ||
+                            !mock_request.body_handler)
+                        {
+                            mock_request.chunks_ignored_after_rejection++;
+                            continue;
+                        }
+
+                        MockRequestRef::BodyChunkRecord record;
+                        record.data = chunk;
+                        record.index = index;
+                        record.total = total;
+                        mock_request.body_chunks.push_back(std::move(record));
+                        mock_request.body_received.append(chunk);
+                        const uint8_t* data =
+                            reinterpret_cast<const uint8_t*>(chunk.data());
+                        if (!mock_request.body_handler(data, chunk.size(),
+                                                      index, total))
+                        {
+                            mock_request.body_rejected = true;
+                            mock_request.rejection_count++;
+                            if (mock_request.error_responses_sent == 0)
+                            {
+                                mock_request.send(400, "application/json",
+                                                  "{\"error\":\"body rejected\"}");
+                            }
+                        }
+                        index += chunk.size();
+                    }
+
+                    // Final delivery is suppressed once the body has been
+                    // rejected or an error response has already been sent.
+                    if (!mock_request.body_rejected &&
+                        mock_request.error_responses_sent == 0)
+                    {
+                        mock_request.final_handler_invoked = true;
+                        route.handler(mock_request);
+                    }
                     return true;
                 }
             }

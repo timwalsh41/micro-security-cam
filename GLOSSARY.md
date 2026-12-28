@@ -19,3 +19,23 @@ The state where a platform supports the same user-visible capabilities (stills c
 
 **Reference platform**:
 The platform that defines feature parity and must stay regression-free; currently the Seeed XIAO ESP32S3.
+
+**Firmware image**:
+The complete binary that replaces the running application, including the platform header, segments, checksum and any appended digest.
+_Avoid_: OTA file, update payload, bin (when referring to the application image as a whole)
+
+**OTA slot**:
+One of the flash app partitions that can hold a firmware image, written only while inactive so the running image stays intact.
+_Avoid_: partition (when specifically referring to the OTA update target), slot pair
+
+**otadata**:
+The small metadata region that records which OTA slot the bootloader should boot and its validation state (including pending-verify rollback).
+_Avoid_: OTA config, boot flags
+
+**OTA applier**:
+The platform-specific `hal::OtaHal` implementation that streams a firmware image into the inactive OTA slot, validates it and confirms a boot.
+_Avoid_: OTA service, updater (for the platform HAL implementation specifically)
+
+**Build identity**:
+The version string that identifies the exact firmware build, formed from the base version and the git hash embedded at build time.
+_Avoid_: version hash, firmware tag

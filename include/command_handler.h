@@ -21,6 +21,9 @@ using CommandHandlerFn = std::function<CommandResult(
     const uint8_t* payload, size_t len,
     uint8_t* response, size_t& responseLen)>;
 
+/** Predicate returning true while a system activity blocks commands. */
+using BusyPredicate = std::function<bool()>;
+
 /**
  * @brief Protocol-agnostic command dispatch.
  *
@@ -42,11 +45,24 @@ class CommandHandler
 
         void register_handler(CommandCode code, CommandHandlerFn handler);
         void add_transport(ICommandTransport& transport);
+
+        /**
+         * @brief Injects a predicate that gates dispatch() with INVALID_STATE.
+         * @param predicate Predicate returning true while commands are blocked.
+         */
+        void set_busy_predicate(BusyPredicate predicate);
+
         void tick();
 
+        /**
+         * @brief Dispatches a command to its registered handler.
+         * @param check_busy When true (default), an active busy predicate
+         *                   causes INVALID_STATE before any handler runs.
+         */
         CommandResult dispatch(CommandCode code,
                                const uint8_t* payload, size_t len,
-                               uint8_t* response, size_t& responseLen);
+                               uint8_t* response, size_t& responseLen,
+                               bool check_busy = true);
 
     private:
         static constexpr size_t MAX_HANDLERS = 20;
@@ -55,6 +71,7 @@ class CommandHandler
         static constexpr const char* SUBSYSTEM = "CMDH";
 
         LoggingService& m_log;
+        BusyPredicate m_busy_predicate;
 
         struct HandlerEntry
         {

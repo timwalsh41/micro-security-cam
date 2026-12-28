@@ -4,6 +4,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <string>
+#include <utility>
 
 WebCommandTransport::WebCommandTransport(hal::WebServerHal& web,
                                          CommandHandler& handler)
@@ -11,6 +12,11 @@ WebCommandTransport::WebCommandTransport(hal::WebServerHal& web,
     , m_handler(handler)
 {
     m_password[0] = '\0';
+}
+
+void WebCommandTransport::set_busy_predicate(BusyPredicate predicate)
+{
+    m_busy_predicate = std::move(predicate);
 }
 
 void WebCommandTransport::register_routes(const char* password)
@@ -120,13 +126,15 @@ void WebCommandTransport::dispatch_and_respond(
     hal::IRequestRef& request,
     CommandCode code,
     const uint8_t* payload,
-    size_t payload_len)
+    size_t payload_len,
+    bool check_busy)
 {
     uint8_t response_buf[CommandHandler::MAX_RESPONSE_SIZE]{};
     size_t response_len = 0;
 
     CommandResult result = m_handler.dispatch(code, payload, payload_len,
-                                              response_buf, response_len);
+                                              response_buf, response_len,
+                                              check_busy);
 
     // If the handler wrote response data, forward it directly. The
     // full serialized config (GET_CONFIG) is INI text, not JSON.
@@ -203,14 +211,21 @@ void WebCommandTransport::handle_status(hal::IRequestRef& request)
         return;
     }
 
-    // /status always returns GET_STATUS
-    dispatch_and_respond(request, CommandCode::GET_STATUS);
+    // /status stays available during OTA so clients can poll ota_status.
+    dispatch_and_respond(request, CommandCode::GET_STATUS, nullptr, 0, false);
 }
 
 void WebCommandTransport::handle_control(hal::IRequestRef& request)
 {
     if (!check_auth(request))
     {
+        return;
+    }
+
+    if (m_busy_predicate && m_busy_predicate())
+    {
+        request.send(409, "application/json",
+                     "{\"error\":\"ota in progress\"}");
         return;
     }
 

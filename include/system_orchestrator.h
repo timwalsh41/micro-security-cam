@@ -8,6 +8,7 @@
 #include "config_service.h"
 #include "ini_parser.h"
 #include "logging_service.h"
+#include "ota_service.h"
 #include "sd_controller.h"
 #include "wifi_service.h"
 #include "hal/hardware_peripheral_manager.h"
@@ -56,6 +57,8 @@ class SystemOrchestrator
          *                   reported in GET_STATUS.
          * @param time_sync Reference to TimeSyncService for NTP time
          *                   synchronization and the set_time override.
+         * @param ota        Reference to OtaService for POST /firmware
+         *                   registration, status and busy gating.
          */
         SystemOrchestrator(VideoController& video,
                            CameraController& camera,
@@ -70,7 +73,8 @@ class SystemOrchestrator
                            hal::RestartHal& restart,
                            IHardwarePeripheralManager& hw_periph,
                            WifiService& wifi,
-                           TimeSyncService& time_sync);
+                           TimeSyncService& time_sync,
+                           OtaService& ota);
 
         /**
          * @brief Initializes the orchestrator.
@@ -93,10 +97,11 @@ class SystemOrchestrator
          */
         bool is_sd_available() const;
 
+        /** @brief Returns true while an OTA upload or applying is active. */
+        bool is_ota_busy() const;
+
         /**
-         * @brief Periodic tick for future schedule evaluation.
-         *
-         * Manages schedules and mode transitions.
+         * @brief Periodic tick for OTA idle-timeout evaluation.
          */
         void tick();
 
@@ -117,6 +122,7 @@ class SystemOrchestrator
         IHardwarePeripheralManager& m_hw_periph;
         WifiService& m_wifi;
         TimeSyncService& m_time_sync;
+        OtaService& m_ota;
 
         /** Latched SD availability snapshot from init(). */
         bool m_sd_available{false};
@@ -150,6 +156,11 @@ class SystemOrchestrator
          * @brief Registers the POST /update bulk-config route.
          */
         void register_update_route();
+
+        /**
+         * @brief Registers POST /firmware on the OTA service.
+         */
+        void register_firmware_route();
 
         // Command handler implementations
         CommandResult handle_get_status(const uint8_t* payload, size_t len,

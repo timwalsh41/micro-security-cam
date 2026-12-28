@@ -943,6 +943,83 @@ void test_fallback_error_sd_unavailable()
                              hal.mock_request.responses[0].body.c_str());
 }
 
+/**
+ * @brief /control returns HTTP 409 while OTA is busy without dispatching.
+ */
+void test_control_returns_409_when_ota_busy()
+{
+    TestFixture f;
+    f.transport.set_busy_predicate([]() { return true; });
+    f.transport.register_routes("secret");
+
+    reset_capture();
+    f.hal.mock_request.set_arg("cmd", "start");
+    f.hal.mock_request.set_auth("admin", "secret");
+    f.hal.simulate_request("/control", hal::HttpMethod::GET);
+
+    TEST_ASSERT_EQUAL_INT(1, f.hal.mock_request.responses.size());
+    TEST_ASSERT_EQUAL_INT(409, f.hal.mock_request.responses[0].code);
+    TEST_ASSERT_EQUAL_STRING("{\"error\":\"ota in progress\"}",
+                             f.hal.mock_request.responses[0].body.c_str());
+    TEST_ASSERT_EQUAL_INT(0, g_dispatch_count);
+}
+
+/**
+ * @brief /status remains available during OTA so ota_status can be polled.
+ */
+void test_status_dispatches_while_ota_busy()
+{
+    TestFixture f;
+    f.transport.set_busy_predicate([]() { return true; });
+    f.transport.register_routes("secret");
+
+    reset_capture();
+    f.hal.mock_request.set_auth("admin", "secret");
+    f.hal.simulate_request("/status", hal::HttpMethod::GET);
+
+    TEST_ASSERT_EQUAL_INT(1, f.hal.mock_request.responses.size());
+    TEST_ASSERT_EQUAL_INT(200, f.hal.mock_request.responses[0].code);
+    TEST_ASSERT_EQUAL_INT(1, g_dispatch_count);
+}
+
+/**
+ * @brief Auth is checked before the busy gate on /control.
+ */
+void test_control_auth_precedes_ota_busy_409()
+{
+    TestFixture f;
+    f.transport.set_busy_predicate([]() { return true; });
+    f.transport.register_routes("secret");
+
+    reset_capture();
+    f.hal.mock_request.set_arg("cmd", "start");
+    f.hal.mock_request.set_auth("admin", "wrong");
+    f.hal.simulate_request("/control", hal::HttpMethod::GET);
+
+    TEST_ASSERT_EQUAL_INT(1, f.hal.mock_request.responses.size());
+    TEST_ASSERT_EQUAL_INT(401, f.hal.mock_request.responses[0].code);
+    TEST_ASSERT_EQUAL_INT(0, g_dispatch_count);
+}
+
+/**
+ * @brief A false busy predicate leaves /control dispatch unchanged.
+ */
+void test_control_dispatches_when_not_busy()
+{
+    TestFixture f;
+    f.transport.set_busy_predicate([]() { return false; });
+    f.transport.register_routes("secret");
+
+    reset_capture();
+    f.hal.mock_request.set_arg("cmd", "start");
+    f.hal.mock_request.set_auth("admin", "secret");
+    f.hal.simulate_request("/control", hal::HttpMethod::GET);
+
+    TEST_ASSERT_EQUAL_INT(1, f.hal.mock_request.responses.size());
+    TEST_ASSERT_EQUAL_INT(200, f.hal.mock_request.responses[0].code);
+    TEST_ASSERT_EQUAL_INT(1, g_dispatch_count);
+}
+
 // ============================================================
 // main
 // ============================================================
@@ -1004,6 +1081,12 @@ int main()
     RUN_TEST(test_fallback_success_no_payload);
     RUN_TEST(test_fallback_error_no_payload);
     RUN_TEST(test_fallback_error_sd_unavailable);
+
+    // OTA busy gating
+    RUN_TEST(test_control_returns_409_when_ota_busy);
+    RUN_TEST(test_status_dispatches_while_ota_busy);
+    RUN_TEST(test_control_auth_precedes_ota_busy_409);
+    RUN_TEST(test_control_dispatches_when_not_busy);
 
     return UNITY_END();
 }

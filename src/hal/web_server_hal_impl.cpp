@@ -4,10 +4,78 @@
 #include <cstring>
 
 #include <ESPAsyncWebServer.h>
+#include <cstdlib>
 #include <functional>
+#include <new>
 
 namespace hal
 {
+
+namespace
+{
+/**
+ * @brief Retrieves the per-request AsyncRequestRef stored on _tempObject.
+ */
+AsyncRequestRef* get_request_ref(AsyncWebServerRequest* request)
+{
+    return static_cast<AsyncRequestRef*>(request->_tempObject);
+}
+
+/**
+ * @brief Destroys and frees the per-request AsyncRequestRef.
+ *
+ * AsyncWebServerRequest frees _tempObject with free() in its destructor,
+ * so explicit destruction plus free() here avoids leaking captured
+ * std::function state while clearing _tempObject prevents a double free.
+ *
+ * @return The disconnect handler registered on the ref, if any.
+ */
+std::function<void()> release_request_ref(AsyncWebServerRequest* request)
+{
+    AsyncRequestRef* ref = get_request_ref(request);
+    if (ref == nullptr)
+    {
+        return nullptr;
+    }
+    request->_tempObject = nullptr;
+    std::function<void()> disconnect_handler = ref->take_disconnect_handler();
+    ref->~AsyncRequestRef();
+    std::free(ref);
+    return disconnect_handler;
+}
+
+/**
+ * @brief Allocates the per-request AsyncRequestRef once and registers
+ *        the disconnect hook on the underlying request.
+ */
+AsyncRequestRef* ensure_request_ref(AsyncWebServerRequest* request)
+{
+    AsyncRequestRef* ref = get_request_ref(request);
+    if (ref != nullptr)
+    {
+        return ref;
+    }
+
+    void* storage = std::malloc(sizeof(AsyncRequestRef));
+    if (storage == nullptr)
+    {
+        return nullptr;
+    }
+    ref = new (storage) AsyncRequestRef(request);
+    request->_tempObject = ref;
+
+    request->onDisconnect([request]()
+    {
+        std::function<void()> disconnect_handler =
+            release_request_ref(request);
+        if (disconnect_handler)
+        {
+            disconnect_handler();
+        }
+    });
+    return ref;
+}
+} // namespace
 
 // ============================================================
 // AsyncRequestRef
@@ -79,6 +147,69 @@ const char* AsyncRequestRef::auth_header() const
     return "";
 }
 
+size_t AsyncRequestRef::content_length() const
+{
+    if (m_request != nullptr)
+    {
+        return m_request->contentLength();
+    }
+    return 0;
+}
+
+void AsyncRequestRef::on_body(BodyHandler handler)
+{
+    m_body_handler = std::move(handler);
+}
+
+void AsyncRequestRef::on_disconnect(std::function<void()> handler)
+{
+    m_disconnect_handler = std::move(handler);
+}
+
+bool AsyncRequestRef::handle_body(const uint8_t* data, size_t len,
+                                  size_t index, size_t total)
+{
+    if (m_response_sent || m_body_rejected || !m_body_handler)
+    {
+        return !m_body_rejected;
+    }
+    if (!m_body_handler(data, len, index, total))
+    {
+        m_body_rejected = true;
+        if (!m_response_sent)
+        {
+            send(400, "application/json", "{\"error\":\"body rejected\"}");
+        }
+        return false;
+    }
+    return true;
+}
+
+bool AsyncRequestRef::body_rejected() const
+{
+    return m_body_rejected;
+}
+
+bool AsyncRequestRef::response_sent() const
+{
+    return m_response_sent;
+}
+
+bool AsyncRequestRef::body_phase_handler_called() const
+{
+    return m_body_phase_handler_called;
+}
+
+void AsyncRequestRef::mark_body_phase_handler_called()
+{
+    m_body_phase_handler_called = true;
+}
+
+std::function<void()> AsyncRequestRef::take_disconnect_handler()
+{
+    return std::move(m_disconnect_handler);
+}
+
 const char* AsyncRequestRef::form_value(const char* name) const
 {
     if (m_request != nullptr && name != nullptr)
@@ -105,6 +236,7 @@ void AsyncRequestRef::send(int code, const char* content_type,
 {
     if (m_request != nullptr)
     {
+        m_response_sent = true;
         m_request->send(code, content_type, content);
     }
 }
@@ -114,6 +246,7 @@ void AsyncRequestRef::send(int code, const char* content_type,
 {
     if (m_request != nullptr)
     {
+        m_response_sent = true;
         m_request->send(code, content_type, data, len);
     }
 }
@@ -122,6 +255,7 @@ void AsyncRequestRef::send_unauthorized()
 {
     if (m_request != nullptr)
     {
+        m_response_sent = true;
         // Browsers require a WWW-Authenticate challenge header to
         // trigger a credential prompt on a 401; beginResponse +
         // addHeader attaches it alongside the JSON error body that
@@ -152,6 +286,7 @@ bool AsyncRequestRef::send_stream_response(
         new AsyncJpegStreamResponse(std::move(channel), boundary,
                                     std::move(on_end));
     m_request->send(response);
+    m_response_sent = true;
     return true;
 }
 
@@ -187,6 +322,7 @@ bool AsyncRequestRef::send_data_response(const char* content_type,
         response->addHeader("Content-Disposition", disposition);
     }
     m_request->send(response);
+    m_response_sent = true;
     return true;
 }
 
@@ -257,8 +393,41 @@ void WebServerHalImpl::register_route(AsyncWebServer& server,
     server.on(uri, arduino_method,
               [handler](AsyncWebServerRequest* request)
               {
-                  AsyncRequestRef ref(request);
-                  handler(ref);
+                  AsyncRequestRef* ref = ensure_request_ref(request);
+                  if (ref == nullptr)
+                  {
+                      request->send(500, "application/json",
+                                    "{\"error\":\"out of memory\"}");
+                      return;
+                  }
+                  // Final delivery is suppressed once the body has been
+                  // rejected or the request was already answered, so a
+                  // rejection emits exactly one error response.
+                  if (!ref->body_rejected() && !ref->response_sent())
+                  {
+                      handler(*ref);
+                  }
+                  release_request_ref(request);
+              },
+              nullptr,
+              [handler](AsyncWebServerRequest* request, uint8_t* data,
+                        size_t len, size_t index, size_t total)
+              {
+                  AsyncRequestRef* ref = ensure_request_ref(request);
+                  if (ref == nullptr)
+                  {
+                      return;
+                  }
+                  if (index == 0 && !ref->body_phase_handler_called())
+                  {
+                      ref->mark_body_phase_handler_called();
+                      // Header-complete setup phase: the route registers its
+                      // body and disconnect handlers and can reject
+                      // unauthorized or oversized uploads before consuming
+                      // body chunks.
+                      handler(*ref);
+                  }
+                  ref->handle_body(data, len, index, total);
               });
 }
 

@@ -345,6 +345,73 @@ void setUp() {}
 void tearDown() {}
 
 /**
+ * @brief An active busy predicate blocks dispatch() with INVALID_STATE
+ *        before the registered handler runs.
+ */
+void test_dispatch_returns_invalid_state_when_busy()
+{
+    TestFixture f;
+
+    bool handler_called = false;
+    f.handler.register_handler(
+        CommandCode::TAKE_PHOTO,
+        [&](const uint8_t*, size_t, uint8_t*, size_t&) -> CommandResult
+        {
+            handler_called = true;
+            return CommandResult::SUCCESS;
+        });
+
+    bool busy = true;
+    f.handler.set_busy_predicate([&busy]() { return busy; });
+
+    uint8_t response[CommandHandler::MAX_RESPONSE_SIZE]{};
+    size_t response_len = 1;
+    CommandResult result = f.handler.dispatch(
+        CommandCode::TAKE_PHOTO, nullptr, 0, response, response_len);
+
+    TEST_ASSERT_EQUAL_UINT8(
+        static_cast<uint8_t>(CommandResult::INVALID_STATE),
+        static_cast<uint8_t>(result));
+    TEST_ASSERT_EQUAL_UINT32(0, response_len);
+    TEST_ASSERT_FALSE(handler_called);
+
+    busy = false;
+    result = f.handler.dispatch(
+        CommandCode::TAKE_PHOTO, nullptr, 0, response, response_len);
+    TEST_ASSERT_EQUAL_UINT8(
+        static_cast<uint8_t>(CommandResult::SUCCESS),
+        static_cast<uint8_t>(result));
+    TEST_ASSERT_TRUE(handler_called);
+}
+
+/**
+ * @brief tick() delivers INVALID_STATE to the transport when busy.
+ */
+void test_tick_returns_invalid_state_when_busy()
+{
+    TestFixture f;
+
+    bool handler_called = false;
+    f.handler.register_handler(
+        CommandCode::GET_STATUS,
+        [&](const uint8_t*, size_t, uint8_t*, size_t&) -> CommandResult
+        {
+            handler_called = true;
+            return CommandResult::SUCCESS;
+        });
+
+    f.handler.set_busy_predicate([]() { return true; });
+    f.transport.set_request(CommandCode::GET_STATUS);
+    f.handler.tick();
+
+    TEST_ASSERT_EQUAL_UINT8(
+        static_cast<uint8_t>(CommandResult::INVALID_STATE),
+        static_cast<uint8_t>(f.transport.m_response_code));
+    TEST_ASSERT_TRUE(f.transport.m_response_data.empty());
+    TEST_ASSERT_FALSE(handler_called);
+}
+
+/**
  * @brief A handler result of SD_UNAVAILABLE propagates unchanged
  *        through dispatch() (additive result-code pass-through).
  */
@@ -376,6 +443,8 @@ int main(int argc, char** argv)
 
     RUN_TEST(test_initial_state_no_handlers);
     RUN_TEST(test_dispatch_propagates_sd_unavailable);
+    RUN_TEST(test_dispatch_returns_invalid_state_when_busy);
+    RUN_TEST(test_tick_returns_invalid_state_when_busy);
     RUN_TEST(test_register_and_dispatch);
     RUN_TEST(test_dispatch_unrecognized_code);
     RUN_TEST(test_tick_polls_transports);

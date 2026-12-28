@@ -18,6 +18,8 @@
 #include "mock_hardware_peripheral_manager.h"
 #include "mock_wifi_hal.h"
 #include "mock_sntp_hal.h"
+#include "mock_ota_hal.h"
+#include "ota_service.h"
 #include "wifi_service.h"
 #include "time_sync_service.h"
 #include "time_formatter.h"
@@ -52,6 +54,8 @@ struct TestFixture
     WifiService wifi_service;
     MockSntpHal sntp_hal;
     TimeSyncService time_sync;
+    MockOtaHal ota_hal;
+    OtaService ota_service;
     SystemOrchestrator orchestrator;
 
     /**
@@ -74,9 +78,11 @@ struct TestFixture
         , stream_service(logger)
         , wifi_service(wifi_hal, time, logger)
         , time_sync(sntp_hal, time, logger)
+        , ota_service(ota_hal, restart_hal, time, logger)
         , orchestrator(video, camera_ctrl, cmd_handler, time, config, logger,
                        stream_service, web_hal, sd_controller, nvs_hal,
-                       restart_hal, hw_periph, wifi_service, time_sync)
+                       restart_hal, hw_periph, wifi_service, time_sync,
+                       ota_service)
     {
         camera_hal.init_result = hal::CameraInitResult::SUCCESS;
         camera_ctrl.init();
@@ -152,6 +158,9 @@ static CommandResult dispatch_cmd(
     }
     return handler.dispatch(code, payload, len, response, *responseLen);
 }
+
+static void invoke_firmware_setup(TestFixture& f, const char* password,
+                                  size_t declared_size);
 
 // ============================================================
 // Tests
@@ -1789,6 +1798,36 @@ void test_update_dest_sd_unavailable_503()
 }
 
 /**
+ * @brief /update is rejected with 409 while an OTA upload is active.
+ *
+ * Auth is checked first so unauthenticated callers still receive 401.
+ * No config overlay or persistence occurs while OTA is busy.
+ */
+void test_update_rejected_while_ota_busy()
+{
+    TestFixture f("secret");
+    uint8_t fps_before = f.config.config().video.fps;
+
+    invoke_firmware_setup(f, "secret", 8);
+    TEST_ASSERT_TRUE(f.ota_service.is_busy());
+
+    f.web_hal.mock_request.set_auth("user", "wrong");
+    TEST_ASSERT_TRUE(f.web_hal.simulate_request("/update", hal::HttpMethod::POST));
+    TEST_ASSERT_EQUAL_INT(401, f.web_hal.mock_request.responses[0].code);
+
+    f.web_hal.mock_request.set_auth("user", "secret");
+    f.web_hal.mock_request.set_form_value("config", "[video]\nfps=15\n");
+    TEST_ASSERT_TRUE(f.web_hal.simulate_request("/update", hal::HttpMethod::POST));
+    TEST_ASSERT_EQUAL_INT(1, f.web_hal.mock_request.responses.size());
+    TEST_ASSERT_EQUAL_INT(409, f.web_hal.mock_request.responses[0].code);
+    TEST_ASSERT_TRUE(
+        f.web_hal.mock_request.responses[0].body.find("ota in progress") !=
+        std::string::npos);
+    TEST_ASSERT_EQUAL_UINT32(fps_before, f.config.config().video.fps);
+    TEST_ASSERT_EQUAL_INT(0, f.nvs_hal.write_call_count);
+}
+
+/**
  * @brief Streaming works end to end while degraded.
  *
  * In streaming-only mode the full viewer path stays operational:
@@ -1824,6 +1863,114 @@ void test_degraded_streaming_end_to_end()
         static_cast<uint8_t>(stop));
     TEST_ASSERT_EQUAL_UINT8(0, f.stream_service.active_slot_count());
     TEST_ASSERT_TRUE(raw->is_closed());
+}
+
+/**
+ * @brief Invokes the POST /firmware setup phase with valid auth and size.
+ */
+static void invoke_firmware_setup(TestFixture& f, const char* password,
+                                  size_t declared_size)
+{
+    f.web_hal.mock_request.set_auth("admin", password);
+    f.web_hal.mock_request.set_content_length(declared_size);
+    for (auto& route : f.web_hal.registered_routes)
+    {
+        if (route.uri == "/firmware" && route.method == hal::HttpMethod::POST)
+        {
+            route.handler(f.web_hal.mock_request);
+            return;
+        }
+    }
+    TEST_FAIL_MESSAGE("/firmware route not registered");
+}
+
+/**
+ * @brief init() registers POST /firmware on the web server.
+ */
+void test_init_registers_firmware_route()
+{
+    TestFixture f;
+
+    bool found = false;
+    for (const auto& route : f.web_hal.registered_routes)
+    {
+        if (route.uri == "/firmware" && route.method == hal::HttpMethod::POST)
+        {
+            found = true;
+        }
+    }
+    TEST_ASSERT_TRUE(found);
+}
+
+/**
+ * @brief GET_STATUS reports ota_status from the OtaService.
+ */
+void test_get_status_includes_ota_status()
+{
+    TestFixture f("secret");
+
+    uint8_t response[CommandHandler::MAX_RESPONSE_SIZE]{};
+    size_t response_len = 0;
+    dispatch_cmd(f.cmd_handler, CommandCode::GET_STATUS,
+                 nullptr, 0, response, &response_len);
+
+    std::string json(reinterpret_cast<const char*>(response), response_len);
+    TEST_ASSERT_NOT_NULL(strstr(json.c_str(), "\"ota_status\":\"idle\""));
+
+    invoke_firmware_setup(f, "secret", 8);
+
+    dispatch_cmd(f.cmd_handler, CommandCode::GET_STATUS,
+                 nullptr, 0, response, &response_len);
+    json.assign(reinterpret_cast<const char*>(response), response_len);
+    TEST_ASSERT_NOT_NULL(strstr(json.c_str(), "\"ota_status\":\"uploading\""));
+}
+
+/**
+ * @brief POST /firmware snapshots the web password at registration time.
+ */
+void test_firmware_route_uses_register_time_password_snapshot()
+{
+    TestFixture f("secret");
+    f.config.set_config_value("web.password", "changed");
+
+    f.web_hal.mock_request.set_auth("admin", "secret");
+    f.web_hal.mock_request.set_content_length(8);
+    f.web_hal.simulate_body_request("/firmware", hal::HttpMethod::POST,
+                                    {std::string(8, '\xE9')});
+    TEST_ASSERT_EQUAL_INT(1, f.ota_hal.begin_call_count);
+}
+
+/**
+ * @brief is_ota_busy() reflects the OtaService state.
+ */
+void test_is_ota_busy_tracks_ota_service()
+{
+    TestFixture f("secret");
+
+    TEST_ASSERT_FALSE(f.orchestrator.is_ota_busy());
+
+    invoke_firmware_setup(f, "secret", 8);
+    TEST_ASSERT_TRUE(f.orchestrator.is_ota_busy());
+
+    f.web_hal.mock_request.simulate_disconnect();
+    TEST_ASSERT_FALSE(f.orchestrator.is_ota_busy());
+}
+
+/**
+ * @brief SystemOrchestrator::tick() drives the OTA idle timeout.
+ */
+void test_tick_drives_ota_idle_timeout()
+{
+    TestFixture f("secret");
+    set_mock_millis(0);
+
+    invoke_firmware_setup(f, "secret", 8);
+
+    set_mock_millis(OtaService::IDLE_TIMEOUT_MS);
+    f.orchestrator.tick();
+
+    TEST_ASSERT_EQUAL_INT(1, f.ota_hal.abort_call_count);
+    TEST_ASSERT_EQUAL_STRING("error", f.ota_service.ota_status());
 }
 
 // ============================================================
@@ -1907,7 +2054,15 @@ int main()
     RUN_TEST(test_update_missing_body_400);
     RUN_TEST(test_update_truncated_config_rejected_413);
     RUN_TEST(test_update_dest_sd_unavailable_503);
+    RUN_TEST(test_update_rejected_while_ota_busy);
     RUN_TEST(test_degraded_streaming_end_to_end);
+
+    // OTA service integration
+    RUN_TEST(test_init_registers_firmware_route);
+    RUN_TEST(test_get_status_includes_ota_status);
+    RUN_TEST(test_firmware_route_uses_register_time_password_snapshot);
+    RUN_TEST(test_is_ota_busy_tracks_ota_service);
+    RUN_TEST(test_tick_drives_ota_idle_timeout);
 
     return UNITY_END();
 }

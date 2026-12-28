@@ -180,6 +180,14 @@ classDiagram
             +read_temperature() : float
             +setup_shared_pin()
         }
+        class OtaHal <<interface>> {
+            +capabilities(capabilities_out : OtaCapabilities&) : bool
+            +begin(image_size : size_t) : bool
+            +write_chunk(data : const uint8_t*, len : size_t) : bool
+            +finish() : bool
+            +abort() : bool
+            +confirm_boot() : bool
+        }
     }
     namespace HAL_IMPL["ESP32 implementations"] {
         class CameraHalImpl {
@@ -258,6 +266,16 @@ classDiagram
         class HardwarePeripheralManagerImpl {
             -m_sd_active_mutex : SemaphoreHandle_t
         }
+        class OtaHalImpl {
+            -m_handle : esp_ota_handle_t
+            -m_in_progress : bool
+            -m_declared_size : size_t
+            -m_written : size_t
+            -m_target_partition : const esp_partition_t*
+            -m_expected_chip_id : esp_chip_id_t
+            -m_header : esp_image_header_t
+            -m_header_bytes : size_t
+        }
     }
     namespace HAL_VALUE["HAL value types"] {
         class CameraFrame <<struct>> {
@@ -287,6 +305,10 @@ classDiagram
             HD
             UXGA
         }
+        class OtaCapabilities <<struct>> {
+            +max_image_size : size_t
+            +supports_rollback : bool
+        }
     }
     CameraHalImpl --|> CameraHal
     SdCardHalImpl --|> SdCardHal
@@ -300,6 +322,7 @@ classDiagram
     SdLogWriter --|> ILogBackend
     MultiLogBackend --|> ILogBackend
     HardwarePeripheralManagerImpl --|> IHardwarePeripheralManager
+    OtaHalImpl --|> OtaHal
     SerialLogBackend -- SerialHal : writes log lines
     SdLogWriter -- SdController : buffered SD writes
     SdLogWriter -- ITimeService : day rotation timestamps
@@ -473,6 +496,33 @@ classDiagram
             +build_listing_json(dir, start, buf, max_len) : size_t
             -check_auth(request) : bool
         }
+        class OtaState <<enumeration>> {
+            IDLE
+            UPLOADING
+            APPLYING
+            ERROR
+        }
+        class OtaService {
+            +IDLE_TIMEOUT_MS = 30000
+            -m_ota : hal::OtaHal&
+            -m_restart : hal::RestartHal&
+            -m_time : ITimeService&
+            -m_log : LoggingService&
+            -m_quiesce : QuiesceCallback
+            -m_password : char[]
+            -m_state : OtaState
+            -m_declared_size : size_t
+            -m_received_bytes : size_t
+            +register_firmware_route(web, password)
+            +set_quiesce_callback(callback)
+            +is_busy() : bool
+            +ota_status() : const char*
+            +tick()
+            +confirm_boot() : bool
+            +handle_firmware_request(request)
+            +handle_body_chunk(data, len, index, total) : bool
+            +on_disconnect()
+        }
     }
     namespace ExtHal["External (see Diagram 1 - HAL)"] {
         class ILogBackend <<interface>>
@@ -481,6 +531,8 @@ classDiagram
         class WifiHal <<interface>>
         class WebServerHal <<interface>>
         class SntpHal <<interface>>
+        class OtaHal <<interface>>
+        class RestartHal <<interface>>
         class IRequestRef <<interface>>
         class StreamFrameChannel
     }
@@ -522,6 +574,12 @@ classDiagram
     FileService --> CommandHandler : registers LIST_FILES (0x40)
     FileService ..> IRequestRef : /files, /download, /logs, /log handlers
     FileService --> LoggingService : diagnostics
+    OtaService --> OtaHal : applies images
+    OtaService --> RestartHal : deferred restart
+    OtaService --> ITimeService : idle timeout
+    OtaService --> LoggingService : diagnostics
+    OtaService ..> OtaState
+    OtaService ..> IRequestRef : /firmware handler
 ```
 
 #### 3. Orchestration & Command Layer
@@ -895,6 +953,7 @@ The HAL provides abstract interfaces that wrap Arduino/ESP32 hardware calls. Eac
 | `ILogBackend` | `include/hal/log_backend.h` | Abstract interface for log output destinations. Receives fully formatted log lines from `LoggingService`. |
 | `SerialHal` | `include/hal/serial_hal.h` | UART serial port abstraction. Wraps the Arduino `HardwareSerial` interface (`available`, `read`, `write`, `flush`) behind a mockable interface. |
 | `RestartHal` | `include/hal/restart_hal.h` | Deferred device restart. `schedule_restart(delay_ms)` arms a platform restart that fires after the given delay, so a request handler can deliver its response before the device goes down. |
+| `OtaHal` | `include/hal/ota_hal.h` | Firmware image application behind a platform-neutral seam. `capabilities(caps)` reports the maximum image size and rollback support; `begin(image_size)`, `write_chunk(data, len)`, `finish()` and `abort()` stream and validate an update into the inactive slot; `confirm_boot()` confirms a pending-verify boot. Returns `OtaCapabilities`. |
 
 ### Concrete ESP32 Implementations
 
@@ -907,6 +966,7 @@ All concrete HAL implementations live in `src/hal/` and directly call Arduino/ES
 | `NvsHalImpl` | ESP32 `Preferences` library (NVS) — `Preferences::begin()`, `getBytes()`, `putBytes()`, `remove()` |
 | `SntpHalImpl` | lwIP/ESP-IDF SNTP client — `sntp_init()`/`sntp_stop()`, with the sync notification callback capturing each completed synchronization's Unix epoch for `take_sync_event()`. Supports a single client instance per process (the platform callback registration is global). |
 | `RestartHalImpl` | ESP-IDF `esp_timer` one-shot timer calling `esp_restart()` from the timer task once the requested delay elapses |
+| `OtaHalImpl` | ESP-IDF `esp_ota_*` APIs (`esp_ota_get_next_update_partition`, `esp_ota_begin`/`write`/`end`/`abort`, `esp_ota_set_boot_partition`, `esp_ota_mark_app_valid_cancel_rollback`); enforces declared size against the inactive slot, checks the image magic and chip ID on the incoming header, relies on `esp_ota_end()` for full header/segment/checksum/SHA-256 verification, and selects the new boot partition only after `finish()` succeeds |
 | `TimerHalImpl` | ESP-IDF `timer_group` APIs — 1 MHz clock, ISR-based periodic callbacks. `init()` and `stop()` are the sole toggle points for the registered ISR callback: `init()` attaches it, `stop()` removes it (along with pausing the counter) so no delayed alarm dispatch can invoke the callback after stop returns. Removal is idempotent by design — an attach-state flag guards both removal sites (`stop()` and `init()`'s repeat-teardown), since the ESP-IDF v4.4.7 driver frees the interrupt handle in `timer_isr_callback_remove()` without nulling its internally stored handle, making a second unguarded remove a use-after-free. `init()` re-arms the callback on every call; the ESP-IDF v4.4.7 driver re-initializes an in-use timer in place rather than refusing `timer_init()`, so the repeat-teardown in `init()` is what keeps each start cycle clean. `set_frequency()` only retargets the alarm value and does not affect callback attachment: it requires a running timer (one whose `init()` has attached the callback and whose `stop()` has not detached it) — after `stop()`, a restart must go through `init()` before callbacks dispatch again. |
 | `GpioHal` | Arduino `pinMode()`, `digitalWrite()` |
 | `MicHalImpl` | ESP-IDF I2S driver — `i2s_driver_install()`, `i2s_set_pin()` (PDM RX mode), `i2s_read()`, `i2s_driver_uninstall()` |
@@ -963,14 +1023,19 @@ Each request is represented by a per-request `IRequestRef` object that provides 
 | `form_value_truncated(name)` | Report whether the named POST form value exceeded the form buffer and was truncated in transit; callers must reject truncated values instead of applying cut-down content |
 | `header(name)` | Get a request header value |
 | `auth_header()` | Get the `Authorization` header |
+| `content_length()` | Get the declared body length in bytes, or 0 when `Content-Length` is absent |
+| `on_body(handler)` | Register `BodyHandler = std::function<bool(const uint8_t* data, size_t len, size_t index, size_t total)>` for raw (non-form) body chunks; `auth_header()` and `content_length()` remain available during delivery |
+| `on_disconnect(handler)` | Register a callback fired when the client disconnects before final delivery, before per-request transport state is released |
 | `send(code, type, content)` | Send a complete response (string body) |
 | `send(code, type, data, len)` | Send a complete response (binary body) |
 | `send_stream_response(channel, boundary, on_end)` | Attach a live multipart streaming response to the request: the transport writes the HTTP headers, pulls pre-formatted multipart parts from `channel` under framework flow control, and fires `on_end` when the response is destroyed (used by the `/stream` MJPEG endpoint) |
 | `send_data_response(content_type, total_len, filler, filename = nullptr)` | Attach a pull-driven response with known length: the transport sends headers with the content type and total length, then pulls body chunks from `filler(buf, max_len, offset)` under framework flow control until `total_len` bytes have been produced (the filler returns 0 on error or completion). Each filler invocation must be a short self-contained operation — used by the `/download` and `/log` endpoints to issue one bounded, CS-arbitrated SD read per chunk. When `filename` is supplied, the response carries a `Content-Disposition: attachment; filename="<filename>"` header so the client saves the transfer under the file's real name |
 
-**ESP32 Implementation**: `WebServerHalImpl` (`src/hal/web_server_hal_impl.cpp`) wraps `ESPAsyncWebServer` (`AsyncWebServer` library), instantiating the server via `new`. Registrations made before the server exists are buffered and attached to the route table before `begin()`, so the server never serves a request with a partial route table. Routes are registered with lambdas that construct a temporary `AsyncRequestRef` (wrapping `AsyncWebServerRequest*`) and forward it to the registered `std::function` handler. `AsyncRequestRef` stores query parameters per name in a `RequestArgStore` (`include/hal/request_arg_store.h`, platform-agnostic and covered by native tests), so every pointer returned by `arg()` stays valid while further parameters are read; `form_value()` keeps its own separate scratch buffer for full-configuration payloads.
+**Body-streaming contract**: `WebServerHal::on()` keeps its signature and existing route handlers remain unchanged. For raw (non-form) bodies, the transport invokes the route handler once when headers are complete so the handler can register `on_body()` and `on_disconnect()` and use `auth_header()` and `content_length()` to reject unauthorized or oversized uploads before consuming chunks; it then delivers chunks in order with byte offset `index` and declared `total`, and invokes the route handler again for final delivery. Form-encoded POST bodies are parsed into `form_value()` as before. When `BodyHandler` returns false, the transport sends one error response (400 `{"error":"body rejected"}` if the handler did not already send one), ignores remaining chunks, and suppresses final delivery without aborting the TCP connection. A premature disconnect fires `on_disconnect()` and releases the per-request state. Idle/stall timing is owned by the route (e.g. `OtaService`), which uses `content_length()`, `index`/`total` and `on_disconnect()` to detect shortfalls. This is the contract the ESP-IDF `esp_http_server` implementation for the P4 platform (MSC-016) must satisfy.
 
-**Mock**: `MockWebServerHal` (`test/mocks/native_mocks/mock_web_server_hal.h`) captures route registrations with their `std::function` handlers and provides `simulate_request(uri, method)` to invoke handlers with a configurable `MockRequestRef`.
+**ESP32 Implementation**: `WebServerHalImpl` (`src/hal/web_server_hal_impl.cpp`) wraps `ESPAsyncWebServer` (`AsyncWebServer` library), instantiating the server via `new`. Registrations made before the server exists are buffered and attached to the route table before `begin()`, so the server never serves a request with a partial route table. Routes are registered with `on()`, `onBody` and `onDisconnect` callbacks; a heap-allocated `AsyncRequestRef` (wrapping `AsyncWebServerRequest*`) lives on `AsyncWebServerRequest::_tempObject` so header setup, body chunks, disconnect and final delivery share per-request state, and is destroyed and freed on final delivery or disconnect (clearing `_tempObject` to avoid a double free). `AsyncRequestRef` stores query parameters per name in a `RequestArgStore` (`include/hal/request_arg_store.h`, platform-agnostic and covered by native tests), so every pointer returned by `arg()` stays valid while further parameters are read; `form_value()` keeps its own separate scratch buffer for full-configuration payloads.
+
+**Mock**: `MockWebServerHal` (`test/mocks/native_mocks/mock_web_server_hal.h`) captures route registrations with their `std::function` handlers and provides `simulate_request(uri, method)`, `simulate_body_request(uri, method, chunks)` and `MockRequestRef::simulate_disconnect()` to drive handlers with a configurable `MockRequestRef`.
 
 ### SerialHal
 
@@ -1002,6 +1067,7 @@ Mock HAL classes live in `test/mocks/native_mocks/` and provide configurable ret
 | `MockMicHal` | `init_call_count`, `start_call_count`, `stop_call_count`, `deinit_call_count`, `read_samples_call_count` | `init_result`, `initialized_state`, `sample_data` (vector of PCM samples served sequentially by `read_samples()`), `samples_per_read` (chunk size per read; 0 = all at once), plus `fill_sample_data()` / `fill_incremental_sample_data()` helpers |
 | `MockWebServerHal` | `init_call_count`, `stop_call_count`, `registered_routes` | `init_result`; `MockRequestRef` carries configurable request state (`request_uri`, args, headers, auth) and captures `responses` plus attached streaming responses (`stream_responses` with channel and end callback; `end_stream_response(i)` simulates the transport ending a response) |
 | `MockHardwarePeripheralManager` | N/A | `temperature_c` returned by `read_temperature()`; pin/LED operations are no-ops |
+| `MockOtaHal` | `capabilities_call_count`, `begin_call_count`, `write_chunk_call_count`, `finish_call_count`, `abort_call_count`, `confirm_boot_call_count`, `last_image_size`, `last_chunk_len`, `written_chunks`, `written_image` | `capabilities_result`, `capabilities_available`, `begin_result`, `write_chunk_result`, `finish_result`, `abort_result`, `confirm_boot_result`; `reset()` clears recorded calls and chunks |
 | Mock Arduino | N/A | Stub `String`, `HardwareSerial`, `millis()`, `delay()` for native compilation |
 
 ---
@@ -1199,6 +1265,12 @@ Buffered log writer for SD card storage. Implements `hal::ILogBackend` to receiv
 **Files**: `include/hal/serial_log_backend.h`, `src/hal/serial_log_backend.cpp`
 
 Concrete `ILogBackend` that writes log lines via a `SerialHal` interface. Lines are transmitted atomically (line + CRLF in a single UART write) to prevent interleaving with ESP-IDF UART0 writes from other cores.
+
+### OtaService
+
+**Files**: `include/ota_service.h`, `src/ota_service.cpp`
+
+Owns the firmware upload state machine (`idle`, `uploading`, `applying`, `error`) and registers `POST /firmware`. Depends only on `hal::OtaHal &`, `hal::RestartHal &`, `ITimeService &` and `LoggingService &`. `register_firmware_route()` snapshots `web.password` at registration time and refuses uploads with `401` when no password is configured or Basic auth fails. The first body-chunk setup checks `content_length()` within `(0, hal::OtaCapabilities::max_image_size]` (`400` when absent/zero, `413` when above the limit), invokes an injected quiesce callback once before `OtaHal::begin()`, and streams chunks into `OtaHal::write_chunk()`. Final delivery verifies the exact received byte count, calls `OtaHal::finish()`, schedules a 500 ms deferred restart via `RestartHal::schedule_restart()` and returns `200` JSON with the build identity (`version::get_version_string()`). Client disconnect, body rejection, platform failures and 30 s idle inactivity (tracked with `ITimeService::elapsed_ms()` via `tick()`) abort the update and reset to the `error` state so a later upload can proceed; `is_busy()` is true in `uploading` and `applying`. `confirm_boot()` delegates to `OtaHal::confirm_boot()` and is called at the end of `CameraRunnerImpl::init()`, after WiFi and HTTP are serving.
 
 ### MicService
 
@@ -1424,6 +1496,7 @@ Complete list of HTTP endpoints exposed by the system, showing which class regis
 | GET | `/control` | `WebCommandTransport::register_routes()` | `handle_control()` → `map_cmd_string(cmd)` → `dispatch_and_respond(code[, payload])` → `CommandHandler::dispatch()` | Conditional¹ |
 | GET | `/stream` | `SystemOrchestrator::init()` | `handle_stream_request()` → `check_basic_auth()` → `StreamService::start_stream()` → `send_stream_response()` | Conditional¹ |
 | POST | `/update` | `SystemOrchestrator::init()` | `handle_update_request()` → `ConfigService::overlay()` → `save_nvs()`/`save_sd()` | Config policy² |
+| POST | `/firmware` | `SystemOrchestrator::init()` → `OtaService::register_firmware_route()` | `handle_firmware_request()` → `handle_body_chunk()` → `OtaHal::finish()` → `RestartHal::schedule_restart()` | Firmware policy⁴ |
 | GET | `/files` | `FileService::init()` | `handle_files_request()` → `build_listing_json()` → SD listing | File policy³ |
 | GET | `/download` | `FileService::init()` | `handle_download_request()` → path validation → `send_data_response()` with per-chunk `SdController::read_at_sync()` | File policy³ |
 | GET | `/logs` | `FileService::init()` | `handle_logs_request()` → `build_listing_json("/logs", start)` | File policy³ |
@@ -1431,9 +1504,11 @@ Complete list of HTTP endpoints exposed by the system, showing which class regis
 
 ¹ Authentication is enforced only when a web password is configured; with no password configured, `check_basic_auth()` allows all requests. Unauthenticated requests receive a `401` response. **Streaming auth limitation**: HTTP Basic auth works for direct navigation to `/stream`, but browsers may not send Basic credentials for embedded subresources (`<img>`/`<video>`); after the initial per-origin credential prompt the cached credentials usually cover `<img src="/stream">` — if a browser is found not to, the fallback is a fetch→blob preview, and a token-based mechanism remains out of scope.
 
-² Config-update policy: `POST /update` carries credentials, so it is served only when a web password is configured (401 without one, mirroring the config commands); unauthenticated requests receive a `401` response. The body is an `application/x-www-form-urlencoded` form with a `config` field holding INI text and an optional `dest` field (`nvs`, the default, or `sd`). A `config` value larger than the transport's form buffer (1280 bytes) is rejected with `413` and not applied — truncated INI text would silently drop trailing sections while reporting success.
+² Config-update policy: `POST /update` carries credentials, so it is served only when a web password is configured (401 without one, mirroring the config commands); unauthenticated requests receive a `401` response. After the auth check, a request received while an OTA is in progress is rejected with `409` `{"error":"ota in progress"}` without overlaying or persisting config. The body is an `application/x-www-form-urlencoded` form with a `config` field holding INI text and an optional `dest` field (`nvs`, the default, or `sd`). A `config` value larger than the transport's form buffer (1280 bytes) is rejected with `413` and not applied — truncated INI text would silently drop trailing sections while reporting success.
 
 ³ File-access policy: the file routes are refused outright with `401` while no web password is configured (file access is never offered unauthenticated), and they validate HTTP Basic credentials with a challenge when one is set. Paths must be absolute and traversal-free (`..`, `.`, empty segments, and backslashes rejected); listing is allowlisted to the SD root, `/logs`, and date directories (`/YYYYMMDD`); downloads are allowlisted to files directly inside date directories and daily log files under `/logs`. `/config.ini` is never downloadable (the config editor reads the live config via `GET_CONFIG` instead). The clip currently being recorded is flagged in listings and refused for download with `409` (its AVI header is unfinalized until close).
+
+⁴ Firmware upload policy: `POST /firmware` carries a raw `application/octet-stream` body with no envelope, platform header or version gate, and is refused with `401` when no web password is configured or Basic auth fails. `Content-Length` must be within `(0, hal::OtaCapabilities::max_image_size]` (`400` when absent or zero, `413` when above the maximum); size and auth are checked before capture quiesce or flash writes. A completed upload returns `200` JSON with `"result":"ok"` and the build identity (`"version"`), then reboots after a 500 ms deferred restart. While an OTA is in progress (`uploading` or `applying`), `/control` and `POST /update` return `409` `{"error":"ota in progress"}` and concurrent uploads receive `409`; `GET /status` stays available so clients can poll `ota_status`. The shared Python transport (`camclient.py`) reads the local image in `upload_firmware()` and POSTs it with a 60 s default timeout; `camera_cli.py ota PATH` uploads directly, while the opt-in e2e workflow (`test_12_ota.py`, enabled by `CAM_OTA_IMAGE` and `CAM_OTA_EXPECT_GIT`) waits for reboot and verifies build identity, `ota_status == "idle"` and config survival.
 
 The `cmd` query parameter on `/control` selects the command to dispatch — see the **Web transport** table in the [Command Reference](#command-reference) for the mapping. `set_time` additionally requires a `ts` timestamp parameter, which the transport packs as a little-endian `uint32_t` payload.
 
@@ -1583,6 +1658,7 @@ The full set of recognised commands, their hex codes, payloads, and transport ma
 - **Fixed-size arrays**: Handlers and transports use fixed-size arrays (`MAX_HANDLERS = 20`, `MAX_TRANSPORTS = 4`) rather than dynamic allocation.
 - **Tick-driven**: `tick()` polls all registered transports, dispatches pending requests, and sends responses back through the transport.
 - **Response buffer**: Each dispatch provides a `MAX_RESPONSE_SIZE` (1280) byte buffer for the handler to write response data — sized to carry a full serialized configuration (`ConfigService::CONFIG_BUFFER_SIZE`).
+- **Busy gating**: an optional `BusyPredicate` injected via `set_busy_predicate()` causes `dispatch()` to return `INVALID_STATE` before invoking any handler while an OTA update is active. Callers needing read-only telemetry during an OTA (such as `GET /status`) can pass `check_busy = false`.
 
 #### Testability
 
@@ -1599,6 +1675,10 @@ Bridges HTTP routes to `CommandHandler::dispatch()`. Each registered command bec
 #### Routes
 
 Registers the command endpoints `/status` and `/control` (see [HTTP Routes](#http-routes)).
+
+#### Gating
+
+An optional `BusyPredicate` injected via `set_busy_predicate()` makes `handle_control()` return HTTP `409` `{"error":"ota in progress"}` while an OTA is active, after the auth check and before command dispatch. `handle_status()` bypasses the busy gate so `ota_status` remains observable during an upload.
 
 #### Command Mapping
 
@@ -1660,6 +1740,7 @@ Top-level system coordinator and command router.
 - `hal::RestartHal &` — for scheduling the deferred device restart behind the `REBOOT` command.
 - `IHardwarePeripheralManager &` — for the core temperature reported in `GET_STATUS`.
 - `WifiService &` — for the local IP address reported in `GET_STATUS`.
+- `OtaService &` — for `POST /firmware` registration, `ota_status` telemetry and busy gating.
 
 #### SD-Optional Boot and Degraded Mode
 
@@ -1676,11 +1757,15 @@ init()
   → latch SD availability (streaming-only mode when unavailable)
   → register_commands()  // registers all handlers with CommandHandler
   → register_stream_route()
+  → register_update_route()
+  → register_firmware_route()
   → log initialization
 
 tick()
-  → (empty — reserved for future use)
+  → OtaService::tick()
 ```
+
+`is_ota_busy()` exposes the OTA busy state for the serial and web command gating predicates wired by `CameraRunnerImpl`.
 
 #### Testability
 
@@ -1699,7 +1784,7 @@ Every command returns a `CommandResult` enum value:
 | `0x00` | `SUCCESS` | Command completed successfully |
 | `0x01` | `UNRECOGNIZED` | No handler registered for this command code |
 | `0x02` | `INVALID_ARGS` | Payload was missing, too short, or malformed |
-| `0x03` | `INVALID_STATE` | Command cannot be executed in the current system state |
+| `0x03` | `INVALID_STATE` | Command cannot be executed in the current system state (including while an OTA update is in progress) |
 | `0x04` | `SD_UNAVAILABLE` | Command requires the SD card, which was absent or failed to initialize at boot |
 | `0x05` | `UNAUTHORIZED` | Command refused by the transport's access policy (web config, file, and reboot commands without a configured web password) |
 | `0xFF` | `INTERNAL_ERROR` | Hardware or unexpected failure |
@@ -1708,7 +1793,7 @@ Every command returns a `CommandResult` enum value:
 
 | Code | Command | Payload | Response Data | Effect |
 |------|---------|---------|---------------|--------|
-| `0x01` | `GET_STATUS` | None | JSON string: `{"recording":bool,"streaming":bool,"sd":bool,"frames":uint32,"file_size":uint32,"connected_streams":uint8,"sd_free_bytes":uint64,"photos":uint16,"videos":uint16,"uptime_ms":uint32,"version":string,"temperature_c":float,"width":uint16,"height":uint16,"stream_frames":uint32,"local_ip":string}` | Returns current recording and streaming subscription state, latched SD availability, frame count, accumulated file size, connected stream count, SD free space plus today's photo/video counts (the latter two are 0 in degraded mode; `sd_free_bytes` covers free space on the card as a full 64-bit value, and the photo/video counts cover today's date directory only), the device uptime in milliseconds from the millis clock, the build-identity version string from `version.h`, the core temperature in degrees Celsius (`IHardwarePeripheralManager::read_temperature()`), the applied camera frame dimensions, the cumulative delivered-frame counter the web UI samples to render the preview framerate, and the device's local IPv4 address from `WifiService`. The SD storage stats are cached with a 60 s TTL: the first query after boot or TTL expiry runs one free-space query plus one date-directory scan as CS-arbitrated transactions in the dispatching task context; subsequent queries within the TTL serve the cached values with no SD I/O. No other side effects. |
+| `0x01` | `GET_STATUS` | None | JSON string: `{"recording":bool,"streaming":bool,"sd":bool,"frames":uint32,"file_size":uint32,"connected_streams":uint8,"sd_free_bytes":uint64,"photos":uint16,"videos":uint16,"uptime_ms":uint32,"version":string,"temperature_c":float,"width":uint16,"height":uint16,"stream_frames":uint32,"local_ip":string,"ota_status":string}` | Returns current recording and streaming subscription state, latched SD availability, frame count, accumulated file size, connected stream count, SD free space plus today's photo/video counts (the latter two are 0 in degraded mode; `sd_free_bytes` covers free space on the card as a full 64-bit value, and the photo/video counts cover today's date directory only), the device uptime in milliseconds from the millis clock, the build-identity version string from `version.h`, the core temperature in degrees Celsius (`IHardwarePeripheralManager::read_temperature()`), the applied camera frame dimensions, the cumulative delivered-frame counter the web UI samples to render the preview framerate, the device's local IPv4 address from `WifiService`, and the OTA service state (`idle`/`uploading`/`applying`/`error`). The SD storage stats are cached with a 60 s TTL: the first query after boot or TTL expiry runs one free-space query plus one date-directory scan as CS-arbitrated transactions in the dispatching task context; subsequent queries within the TTL serve the cached values with no SD I/O. No other side effects. |
 | `0x10` | `START_RECORDING` | None | None | Begins MJPEG video recording to SD. Reuses the running capture loop when streaming is active. Returns `SD_UNAVAILABLE` when the SD card was unavailable at boot (this check takes precedence over state checks), `INVALID_STATE` if already recording or if a previously stopped clip has not finished closing, `INTERNAL_ERROR` if recording fails to start. |
 | `0x11` | `STOP_RECORDING` | None | None | Stops the current recording session. Recording state clears immediately; when streaming mode remains active the clip is finalized by the next frame callback, otherwise the capture pipeline is torn down synchronously (bounded) and all connected viewers are closed. Idempotent no-op if not recording. |
 | `0x12` | `TAKE_PHOTO` | None | None | Captures a single JPEG frame from the camera, writes it to the SD card as a standalone JPEG file, and returns the file path. Returns `SD_UNAVAILABLE` when the SD card was unavailable at boot (this check takes precedence over state checks, and no camera capture is performed). Works while recording and/or streaming are active (the photo is an executor request served at an activation boundary). Returns `INTERNAL_ERROR` if capture or write fails. |
@@ -2674,6 +2759,53 @@ The diagram illustrates the complete round-trip:
 7. **Response** — The `CommandResult` is serialised into a JSON response and sent back through the HTTP chain.
 
 **Note on transport models:** `WebCommandTransport` uses a **push** model — the dispatch happens inline within the HTTP route callback, not through the `CommandHandler::tick()` polling loop. `SerialCommandTransport` uses a **poll** model — line accumulation happens inside `has_request()`, and `CommandHandler::tick()` drives the poll-response-dispatch cycle for all registered poll-based transports.
+
+### OTA Capture Quiesce and Clip Finalization
+
+`CameraRunnerImpl::init()` injects `OtaService::set_quiesce_callback()` with a callback bound to `VideoController`: it calls `stop_recording()` and `stop_streaming()` in order, then returns `!is_capture_active()`. No new capture-pipeline mode is introduced, and SD arbitration is unchanged: `SdController` and `IHardwarePeripheralManager` serialize SD access (including the shared CS/LED pin), `SdLogWriter` writes only to SD, and the capture task remains the sole producer of clip frames.
+
+On the first accepted body chunk of `POST /firmware`, `OtaService` checks Basic auth and `content_length()` against `hal::OtaCapabilities::max_image_size` before invoking the quiesce callback exactly once, synchronously and strictly before `OtaHal::begin()`. Unauthorized or oversized requests are rejected without quiescing capture. Both `stop_recording()` and `stop_streaming()` are executor-queued synchronous commands: the capture task finalizes the active AVI clip (appending `idx1` and overwriting the placeholder header at offset 0 with patched RIFF/hdrl/movi sizes and frame counts) and `StreamService::stop_all_streams()` closes connected viewers as the pipeline drains. The callback returns only after clip finalization and with no frame consumer left, so capture SD writes never overlap OTA flash writes; TCP flow control back-pressures the upload sender during this bounded stop.
+
+If quiesce fails, `OtaService` sends `503` and aborts without calling `OtaHal::begin()`; if `OtaHal::begin()` or a later stage fails, `OtaHal::abort()` is called and OTA state resets to `error`. An aborted or failed upload never resumes capture automatically — the user restarts recording or streaming explicitly. A successful upload sends `200` JSON with the build identity and schedules a deferred reboot; `OtaService::confirm_boot()` cancels rollback after the next healthy boot.
+
+```mermaid
+---
+title: "OTA Capture Quiesce Sequence"
+---
+sequenceDiagram
+    participant CLIENT as HTTP Client
+    participant OTA as OtaService
+    participant RUNNER as CameraRunnerImpl<br/>quiesce callback
+    participant VIDEO as VideoController
+    participant CAP as Capture Task<br/>+ AviClipSession
+    participant STREAM as StreamService
+    participant HAL as OtaHal
+
+    CLIENT ->> OTA : POST /firmware (first body chunk)
+    OTA ->> OTA : auth + content_length() checks
+    alt auth or size rejected
+        OTA -->> CLIENT : 401 / 413 (capture untouched)
+    else accepted
+        OTA ->> RUNNER : m_quiesce()
+        RUNNER ->> VIDEO : stop_recording()
+        VIDEO ->> CAP : STOP_RECORDING
+        CAP ->> CAP : request_close() and detach record sink
+        CAP -->> VIDEO : completion
+        VIDEO ->> VIDEO : finish_command() joins scheduler
+        CAP ->> CAP : final callback: append idx1, patch header
+        RUNNER ->> VIDEO : stop_streaming()
+        VIDEO ->> STREAM : stop_all_streams() closes viewers
+        RUNNER -->> OTA : !is_capture_active()
+        alt quiesce failed
+            OTA -->> CLIENT : 503 (no begin, no auto-resume)
+        else capture inactive
+            OTA ->> HAL : begin(declared_size)
+            OTA ->> HAL : write_chunk() x N
+            OTA ->> HAL : finish()
+            OTA -->> CLIENT : 200 JSON with version
+        end
+    end
+```
 
 ---
 

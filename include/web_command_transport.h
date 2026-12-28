@@ -33,6 +33,12 @@ class WebCommandTransport : public ICommandTransport
          */
         void register_routes(const char* password = nullptr);
 
+        /**
+         * @brief Injects a predicate that gates /control with HTTP 409.
+         * @param predicate Predicate returning true while OTA is in progress.
+         */
+        void set_busy_predicate(BusyPredicate predicate);
+
         // -- ICommandTransport interface --
         // Web requests are push-based (handled in route callbacks),
         // so these are not used for polling.
@@ -49,6 +55,7 @@ class WebCommandTransport : public ICommandTransport
         hal::WebServerHal& m_web;
         CommandHandler& m_handler;
         char m_password[CONFIG_FIELD_MAX_LENGTH]{};
+        BusyPredicate m_busy_predicate;
 
         /**
          * @brief Checks HTTP Basic auth against the configured password.
@@ -82,7 +89,8 @@ class WebCommandTransport : public ICommandTransport
         void dispatch_and_respond(hal::IRequestRef& request,
                                   CommandCode code,
                                   const uint8_t* payload,
-                                  size_t payload_len);
+                                  size_t payload_len,
+                                  bool check_busy = true);
 
         /** @brief Handler for GET /status — always dispatches GET_STATUS. */
         void handle_status(hal::IRequestRef& request);

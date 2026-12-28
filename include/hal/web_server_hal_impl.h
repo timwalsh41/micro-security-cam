@@ -27,11 +27,13 @@ namespace hal
  * @class AsyncRequestRef
  * @brief IRequestRef implementation wrapping AsyncWebServerRequest.
  *
- * Created on the stack in the route callback and passed directly
- * to the handler. All string accessors copy to internal storage
- * since AsyncWebServerRequest may return String temporaries. Query
- * parameters are stored per name (RequestArgStore), so a handler can
- * hold one parameter's value while reading another.
+ * Created on the heap for each request and stored on
+ * AsyncWebServerRequest::_tempObject so body chunks, disconnect and
+ * final request delivery share per-request state. All string accessors
+ * copy to internal storage since AsyncWebServerRequest may return
+ * String temporaries. Query parameters are stored per name
+ * (RequestArgStore), so a handler can hold one parameter's value while
+ * reading another.
  */
 class AsyncRequestRef : public IRequestRef
 {
@@ -54,6 +56,36 @@ class AsyncRequestRef : public IRequestRef
         bool form_value_truncated(const char* name) const override;
         const char* header(const char* name) const override;
         const char* auth_header() const override;
+        size_t content_length() const override;
+        void on_body(BodyHandler handler) override;
+        void on_disconnect(std::function<void()> handler) override;
+
+        /**
+         * @brief Dispatches one raw body chunk to the registered handler.
+         *
+         * When the handler returns false, sends a single 400 error
+         * response if none has been sent yet and rejects subsequent
+         * chunks without aborting the connection.
+         *
+         * @return true if the chunk was accepted or no handler applies.
+         */
+        bool handle_body(const uint8_t* data, size_t len, size_t index,
+                         size_t total);
+
+        /** @brief Returns whether a body handler rejected this request. */
+        bool body_rejected() const;
+
+        /** @brief Returns whether a response has been sent for this request. */
+        bool response_sent() const;
+
+        /** @brief Returns whether the route handler ran in the body phase. */
+        bool body_phase_handler_called() const;
+
+        /** @brief Marks the route handler as invoked in the body phase. */
+        void mark_body_phase_handler_called();
+
+        /** @brief Returns and clears the registered disconnect callback. */
+        std::function<void()> take_disconnect_handler();
 
         void send(int code, const char* content_type,
                   const char* content) override;
@@ -91,6 +123,12 @@ class AsyncRequestRef : public IRequestRef
         mutable char m_header_buf[HEADER_BUF_SIZE]{};
         mutable char m_auth_buf[HEADER_BUF_SIZE]{};
         mutable char m_form_buf[FORM_BUF_SIZE]{};
+
+        BodyHandler m_body_handler;
+        std::function<void()> m_disconnect_handler;
+        bool m_body_rejected{false};
+        bool m_response_sent{false};
+        bool m_body_phase_handler_called{false};
 };
 
 /**
