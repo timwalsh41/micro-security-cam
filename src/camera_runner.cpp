@@ -13,6 +13,7 @@
 #include "hal/nvs_hal_impl.h"
 #include "hal/timer_hal_impl.h"
 #include "hal/restart_hal_impl.h"
+#include "hal/ota_hal_impl.h"
 #include "hal/sntp_hal_impl.h"
 #include "hal/gpio_hal.h"
 #include "hal/hardware_peripheral_manager_impl.h"
@@ -35,6 +36,7 @@
 #include "web_command_transport.h"
 #include "serial_command_transport.h"
 #include "system_orchestrator.h"
+#include "ota_service.h"
 #include "stream_service.h"
 #include "time_sync_service.h"
 #include "version.h"
@@ -225,6 +227,25 @@ public:
         // --- Register web command routes ---
         m_web_transport.register_routes(m_config_service.config().web.password);
 
+        // --- Gate serial and web control commands while an OTA is active ---
+        auto ota_busy = [this]()
+        {
+            return m_system_orchestrator.is_ota_busy();
+        };
+        m_command_handler.set_busy_predicate(ota_busy);
+        m_web_transport.set_busy_predicate(ota_busy);
+
+        // --- Quiesce capture before OTA flash writes ---
+        // stop_recording() finalizes the active AVI clip on the capture
+        // executor before returning; stopping both sinks leaves no frame
+        // consumers and no SD writes from the capture pipeline.
+        m_ota_service.set_quiesce_callback([this]()
+                                           {
+                                               m_video_controller.stop_recording();
+                                               m_video_controller.stop_streaming();
+                                               return !m_video_controller.is_capture_active();
+                                           });
+
         // --- Register file browser/download/log routes and LIST_FILES ---
         // Route registration must precede the web server start (below)
         // so the full route table attaches before requests are served.
@@ -240,6 +261,12 @@ public:
 
         // --- Initialize web server ---
         m_web_server_service.init(m_config_service.config().web);
+
+        // --- Confirm the boot image now that WiFi and HTTP are serving ---
+        if (m_ota_service.confirm_boot())
+        {
+            m_logger.info("RUNNER", "OTA boot confirmed");
+        }
 
         m_logger.info("RUNNER", "Initialization complete");
     }
@@ -359,12 +386,14 @@ private:
     hal::RestartHalImpl m_restart_hal;
     hal::SntpHalImpl m_sntp_hal;
     TimeSyncService m_time_sync{m_sntp_hal, m_real_time, m_logger};
+    hal::OtaHalImpl m_ota_hal;
+    OtaService m_ota_service{m_ota_hal, m_restart_hal, m_real_time, m_logger};
     SystemOrchestrator m_system_orchestrator{
         m_video_controller, m_camera_ctrl, m_command_handler,
         m_real_time, m_config_service, m_logger,
         m_stream_service, m_web_server_hal_impl,
         m_sd_controller, m_nvs_hal_impl, m_restart_hal, m_hw_periph,
-        m_wifi_service, m_time_sync};
+        m_wifi_service, m_time_sync, m_ota_service};
 
     // --- Global state variables ---
     millis_t m_last_log_heartbeat_time_ms = 0;

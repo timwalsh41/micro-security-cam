@@ -181,6 +181,19 @@ def _cmd_reboot() -> int:
     return 0
 
 
+def _cmd_ota(args) -> int:
+    """POST a raw firmware image to /firmware and print the response."""
+    try:
+        resp = CLIENT.upload_firmware(args.path)
+    except OSError as e:
+        print(f"Error: cannot read firmware image: {e}", file=sys.stderr)
+        return 1
+    except CamClientError as e:
+        _print_transport_error(e)
+        return 1
+    return _format_response(resp)
+
+
 def main() -> int:
     """Parse arguments and dispatch the requested command."""
     parser = argparse.ArgumentParser(
@@ -254,6 +267,15 @@ def main() -> int:
         help="Reboot the device (requires reboot endpoint)",
     )
 
+    ota = subparsers.add_parser(
+        "ota",
+        help="Upload a raw firmware image to /firmware (device reboots)",
+    )
+    ota.add_argument(
+        "path",
+        help="Path to the firmware image (.bin)",
+    )
+
     args = parser.parse_args()
 
     global CLIENT
@@ -283,6 +305,8 @@ def main() -> int:
         return _cmd_version()
     elif args.command == "reboot":
         return _cmd_reboot()
+    elif args.command == "ota":
+        return _cmd_ota(args)
     return 1
 
 

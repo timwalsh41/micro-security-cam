@@ -1,5 +1,6 @@
 #include "command_handler.h"
 #include <cstring>
+#include <utility>
 
 CommandHandler::CommandHandler(LoggingService& log)
     : m_log(log)
@@ -38,6 +39,11 @@ void CommandHandler::add_transport(ICommandTransport& transport)
     m_log.debug(SUBSYSTEM, "Added transport (%zu total)", m_transport_count);
 }
 
+void CommandHandler::set_busy_predicate(BusyPredicate predicate)
+{
+    m_busy_predicate = std::move(predicate);
+}
+
 void CommandHandler::tick()
 {
     for (size_t i = 0; i < m_transport_count; i++)
@@ -66,8 +72,17 @@ void CommandHandler::tick()
 CommandResult CommandHandler::dispatch(CommandCode code,
                                        const uint8_t* payload, size_t len,
                                        uint8_t* response,
-                                       size_t& responseLen)
+                                       size_t& responseLen,
+                                       bool check_busy)
 {
+    if (check_busy && m_busy_predicate && m_busy_predicate())
+    {
+        responseLen = 0;
+        m_log.warn(SUBSYSTEM, "Command 0x%02X blocked while busy",
+                   static_cast<uint8_t>(code));
+        return CommandResult::INVALID_STATE;
+    }
+
     m_log.debug(SUBSYSTEM, "Dispatching command 0x%02X",
                 static_cast<uint8_t>(code));
 

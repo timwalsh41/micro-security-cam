@@ -106,6 +106,8 @@ Configuration via environment:
 | `CAM_HOST` | device IP (required) | unset |
 | `CAM_PASSWORD` | web password (required; empty value if none is configured) | unset |
 | `CAM_EXPECT_GIT` | optional git identity the flashed build must report (overrides the repo `main` tip) | unset |
+| `CAM_OTA_IMAGE` | path to a raw firmware image for the opt-in OTA e2e test (requires `CAM_OTA_EXPECT_GIT`; runs last, no auto-restore) | unset |
+| `CAM_OTA_EXPECT_GIT` | git identity expected of the uploaded firmware image (enables the OTA e2e test together with `CAM_OTA_IMAGE`) | unset |
 
 The web UI module (`test/e2e/test_10_webui.py`) drives the device UI
 with headless Chromium via Playwright. One-time setup:
@@ -136,6 +138,11 @@ Behavior notes:
   `after_set_time` cold-boot gating, boot-log retention across
   `set_time`) is implemented and skips itself until the reboot
   endpoint is available, then activates without further changes.
+- OTA coverage (`test_12_ota.py`) is opt-in: it skips unless both
+  `CAM_OTA_IMAGE` and `CAM_OTA_EXPECT_GIT` are set, runs last so it
+  does not disturb earlier build-identity preflight, and verifies the
+  new build identity, `ota_status == "idle"` and config survival
+  after reboot. It does not restore the previous firmware.
 - Known holes are skipped with explicit reasons rather than built
   around: SD-absent degraded mode needs the card physically removed,
   the no-password auth matrix would require disturbing the device's
@@ -356,6 +363,7 @@ When WiFi is configured, the camera provides a web interface for status and cont
 | GET | `/logs?start=<n>` | Yes | Log directory listing JSON (file-access policy below) |
 | GET | `/log?file=<YYYYMMDD.log>` | Yes | View a system log file — serves the last 16 KB as text (file-access policy below) |
 | POST | `/update` | Yes | Bulk config update: urlencoded `config` field with INI text plus optional `dest=nvs\|sd` (default `nvs`) — overlays onto the live config and persists; INI text over 1280 bytes is rejected with `413` (config policy below) |
+| POST | `/firmware` | Yes | Raw firmware image (`application/octet-stream`, no envelope) — quiesces capture, validates and applies the image to the inactive OTA slot, then reboots after the JSON response (requires a configured web password) |
 | GET | `/stream` | Yes | Live MJPEG stream (requires `stream_start`) |
 
 ### Live Streaming
@@ -454,6 +462,9 @@ uv run script/python/camera_cli.py set-time
 # endpoints from the companion firmware change; fails soft until then)
 uv run script/python/camera_cli.py version
 uv run script/python/camera_cli.py reboot
+
+# Upload a firmware image over the air (device reboots into the new build)
+uv run script/python/camera_cli.py ota path/to/firmware.bin
 ```
 
 Requires Python 3.13+ with [`uv`](https://docs.astral.sh/uv/). No external dependencies.

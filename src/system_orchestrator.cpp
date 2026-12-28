@@ -34,7 +34,8 @@ SystemOrchestrator::SystemOrchestrator(VideoController& video,
                                        hal::RestartHal& restart,
                                        IHardwarePeripheralManager& hw_periph,
                                        WifiService& wifi,
-                                       TimeSyncService& time_sync)
+                                       TimeSyncService& time_sync,
+                                       OtaService& ota)
     : m_video(video)
     , m_camera(camera)
     , m_cmd_handler(cmd_handler)
@@ -49,6 +50,7 @@ SystemOrchestrator::SystemOrchestrator(VideoController& video,
     , m_hw_periph(hw_periph)
     , m_wifi(wifi)
     , m_time_sync(time_sync)
+    , m_ota(ota)
 {
 }
 
@@ -68,6 +70,7 @@ void SystemOrchestrator::init()
     register_commands();
     register_stream_route();
     register_update_route();
+    register_firmware_route();
     m_log.info(SUBSYSTEM, "SystemOrchestrator initialized");
 }
 
@@ -76,9 +79,14 @@ bool SystemOrchestrator::is_sd_available() const
     return m_sd_available;
 }
 
+bool SystemOrchestrator::is_ota_busy() const
+{
+    return m_ota.is_busy();
+}
+
 void SystemOrchestrator::tick()
 {
-    // Placeholder — schedule management and mode transitions
+    m_ota.tick();
 }
 
 void SystemOrchestrator::register_commands()
@@ -297,7 +305,8 @@ CommandResult SystemOrchestrator::handle_get_status(
         "\"temperature_c\":%.2f,"
         "\"width\":%u,\"height\":%u,"
         "\"stream_frames\":%lu,"
-        "\"local_ip\":\"%s\"}",
+        "\"local_ip\":\"%s\","
+        "\"ota_status\":\"%s\"}",
         recording ? "true" : "false",
         streaming ? "true" : "false",
         m_sd_available ? "true" : "false",
@@ -313,7 +322,8 @@ CommandResult SystemOrchestrator::handle_get_status(
         static_cast<unsigned int>(cam_params.width),
         static_cast<unsigned int>(cam_params.height),
         static_cast<unsigned long>(m_streams.total_frames_delivered()),
-        local_ip
+        local_ip,
+        m_ota.ota_status()
     );
 
     if (written < 0 || static_cast<size_t>(written) >= CommandHandler::MAX_RESPONSE_SIZE)
@@ -825,6 +835,11 @@ void SystemOrchestrator::handle_stream_request(hal::IRequestRef& request)
     m_log.info(SUBSYSTEM, "Stream viewer connected (slot %d)", slot);
 }
 
+void SystemOrchestrator::register_firmware_route()
+{
+    m_ota.register_firmware_route(m_web, m_config.config().web.password);
+}
+
 // ============================================================
 // /update route (bulk config from the web UI)
 // ============================================================
@@ -858,6 +873,15 @@ void SystemOrchestrator::handle_update_request(hal::IRequestRef& request)
     if (!check_basic_auth(request.auth_header(), m_update_password))
     {
         request.send_unauthorized();
+        return;
+    }
+
+    // Config changes (including credentials) must not be applied or
+    // persisted while a firmware upload is in progress.
+    if (m_ota.is_busy())
+    {
+        request.send(409, "application/json",
+                     "{\"error\":\"ota in progress\"}");
         return;
     }
 

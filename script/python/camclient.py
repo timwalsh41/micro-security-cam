@@ -30,6 +30,12 @@ DEFAULT_PORT = 80                 # Web server port (config.ini [web] section)
 # Per-request timeout in seconds.
 DEFAULT_TIMEOUT = 10.0
 
+# Firmware image uploads are multi-megabyte and outlast the default timeout.
+FIRMWARE_UPLOAD_TIMEOUT = 60.0
+
+FORM_CONTENT_TYPE = "application/x-www-form-urlencoded"
+BINARY_CONTENT_TYPE = "application/octet-stream"
+
 # Keys of the /status telemetry payload. Used to recognize the
 # firmware's unknown-command fallback (an unknown `cmd` maps to
 # GET_STATUS and returns this telemetry instead of an error).
@@ -155,16 +161,26 @@ class CamClient:
         body = urllib.parse.urlencode(fields).encode("utf-8")
         return self._request("POST", url_path, body=body, timeout=timeout)
 
-    def _request(self, method, url_path, body, timeout):
+    def post_binary(self, url_path, data, timeout=None):
+        """POST raw bytes as application/octet-stream, returning CamResponse.
+
+        HTTP error statuses are returned as normal responses; connection
+        failures raise :class:`CamClientError`.
+        """
+        return self._request(
+            "POST", url_path, body=data, timeout=timeout,
+            content_type=BINARY_CONTENT_TYPE,
+        )
+
+    def _request(self, method, url_path, body, timeout,
+                 content_type=FORM_CONTENT_TYPE):
         url = f"http://{self.host}:{self.port}{url_path}"
         req = urllib.request.Request(url, data=body, method=method)
         auth = self._auth_header()
         if auth:
             req.add_header("Authorization", auth)
         if body is not None:
-            req.add_header(
-                "Content-Type", "application/x-www-form-urlencoded"
-            )
+            req.add_header("Content-Type", content_type)
         try:
             with urllib.request.urlopen(
                 req, timeout=timeout if timeout is not None else self.timeout
@@ -382,6 +398,19 @@ class CamClient:
     # ---------------------------------------------------------
     # Build identity (added by the companion firmware task)
     # ---------------------------------------------------------
+    def upload_firmware(self, image_path, timeout=FIRMWARE_UPLOAD_TIMEOUT):
+        """POST a raw firmware image to /firmware, returning CamResponse.
+
+        ``image_path`` is read in full and sent as
+        ``application/octet-stream`` with Basic auth. HTTP error statuses
+        (400/401/409/413/500) are returned as :class:`CamResponse`; the
+        device reboots shortly after a successful upload, so callers that
+        wait for the new build should tolerate a dropped connection.
+        """
+        with open(image_path, "rb") as image:
+            data = image.read()
+        return self.post_binary("/firmware", data, timeout=timeout)
+
     def version(self):
         """GET /control?cmd=version — build identity JSON.
 

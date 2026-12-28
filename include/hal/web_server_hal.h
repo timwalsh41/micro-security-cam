@@ -62,6 +62,30 @@ enum class HttpMethod : uint8_t
 using StreamEndCallback = std::function<void()>;
 
 /**
+ * @brief Callback invoked for each raw (non-form) request body chunk.
+ *
+ * Called by the transport as bytes arrive in order; @p index is the
+ * byte offset of this chunk within the body and @p total is the
+ * declared body length (0 when unknown). auth_header() and
+ * content_length() remain available during delivery so a handler
+ * can reject unauthorized or oversized uploads on the first chunk.
+ *
+ * Returning false rejects the body: the transport sends one error
+ * response, ignores remaining chunks, and suppresses the final route
+ * handler without aborting the TCP connection.
+ *
+ * Runs in the transport's task context.
+ *
+ * @param data  Chunk bytes (owned by the transport for this call).
+ * @param len   Number of bytes in this chunk.
+ * @param index Byte offset of this chunk within the body.
+ * @param total Declared total body length (0 when Content-Length absent).
+ * @return true to accept the chunk, false to reject the body.
+ */
+using BodyHandler = std::function<bool(const uint8_t* data, size_t len,
+                                       size_t index, size_t total)>;
+
+/**
  * @class IRequestRef
  * @brief Per-request abstraction
  *
@@ -128,6 +152,34 @@ class IRequestRef
          * Returns empty string if no Authorization header present.
          */
         virtual const char* auth_header() const = 0;
+
+        /**
+         * @brief Returns the declared request body length in bytes.
+         * @return Value of the Content-Length header, or 0 when absent.
+         */
+        virtual size_t content_length() const = 0;
+
+        /**
+         * @brief Registers a callback for raw (non-form) body chunks.
+         *
+         * Only one callback per request; a later registration replaces
+         * an earlier one. Not invoked for application/x-www-form-urlencoded
+         * POST bodies, which the transport parses into form values.
+         *
+         * @param handler Callback receiving each body chunk.
+         */
+        virtual void on_body(BodyHandler handler) = 0;
+
+        /**
+         * @brief Registers a callback fired when the client disconnects
+         *        before the request completes.
+         *
+         * Runs in the transport's task context, before the per-request
+         * transport state is released.
+         *
+         * @param handler Callback invoked on premature disconnect.
+         */
+        virtual void on_disconnect(std::function<void()> handler) = 0;
 
         /**
          * @brief Sends a complete HTTP response.
