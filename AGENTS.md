@@ -72,6 +72,7 @@ This repo is a tiny security camera currently based on an off the shelf Seeed XI
           int m_my_variable;  
   };
   ```
+- Interface classes (those with only pure virtual functions and no internal state) should be named starting with "I", e.g. "IStreamService"
 - Include function briefs for each individual test function in unit test files
 
 # Documentation
@@ -90,6 +91,7 @@ This repo is a tiny security camera currently based on an off the shelf Seeed XI
 - In the comments for a module, minimize comments referencing other modules, that reduces reusability; any cross-module integration should be documented in `SYSTEM_DESIGN.md`
 - Similarly, minimize comments that reference specific hardware configuration details that are not relevant at that level of abstraction; for example, the `IniParser` does not need to reference that a config file is read from the SD card
 - Do not modify `TODO.md` - that is user only
+- Environment variables CAM_HOST and CAM_PASSWORD required to access the camera on the network are in `.env` file
 - Prioritize retrieval-led reasoning over pretrained-knowledge-led reasoning
 
 # End-to-end suite

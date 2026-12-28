@@ -6,7 +6,7 @@
 namespace version
 {
     constexpr const char* base_version_string = "v0.0.1";
-    constexpr const char* git_hash = "c46fea";
+    constexpr const char* git_hash = "d00cd7";
 
     bool get_version_string(char* buffer, size_t buffer_size);
 }
