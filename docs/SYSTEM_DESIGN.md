@@ -33,7 +33,7 @@ The design follows a layered architecture that separates hardware access from ap
 │  CameraController    VideoController   LedStateMachine      │
 │  SdController   AviClipSession     StreamService            │
 │  MicService          ITimeService        LoggingService     │
-│  ConfigService       IniParser                              │
+│  TimeSyncService     ConfigService       IniParser          │
 │  WifiService         WebServerService    FileService        │
 └─────────────────────────────────────────────────────────────┘
                          │
@@ -41,8 +41,9 @@ The design follows a layered architecture that separates hardware access from ap
 ┌─────────────────────────────────────────────────────────────┐
 │                Hardware Abstraction Layer (HAL)             │
 │  CameraHal       SdCardHal      ILogBackend                 │
-│  GpioHal         TimeHal        WifiHal    SerialHal        │
-│  MicHal          WebServerHal   StreamFrameChannel          │
+│  GpioHal         TimeHal        SntpHal    WifiHal          │
+│  MicHal          WebServerHal   SerialHal                   │
+│  StreamFrameChannel                                         │
 │  IHardwarePeripheralManager  (shared pin arbitration)       │
 └─────────────────────────────────────────────────────────────┘
                          │
@@ -332,6 +333,22 @@ classDiagram
             -m_offset_pair : atomic<uint64_t>
             -m_time_set : atomic<bool>
         }
+        class TimeSyncService {
+            -m_mode : NtpMode
+            -m_server : char[]
+            -m_running : bool
+            -m_manual_override : bool
+            +start_auto_sync(mode, server)
+            +tick()
+            +sync_now() : bool
+            +note_manual_time_set()
+            +is_auto_sync_suppressed() : bool
+        }
+        class NtpMode <<hal>> {
+            OFF
+            STARTUP
+            CONTINUOUS
+        }
         class LogLevel <<hal>> {
             DEBUG
             INFO
@@ -463,6 +480,7 @@ classDiagram
         class NvsHal <<interface>>
         class WifiHal <<interface>>
         class WebServerHal <<interface>>
+        class SntpHal <<interface>>
         class IRequestRef <<interface>>
         class StreamFrameChannel
     }
@@ -493,6 +511,10 @@ classDiagram
     WifiService --> WifiHal : connection
     WifiService --> ITimeService : timeouts
     WifiService --> LoggingService : diagnostics
+    TimeSyncService --> SntpHal : consumes sync events
+    TimeSyncService --> ITimeService : set_unix_offset()
+    TimeSyncService --> LoggingService : diagnostics
+    TimeSyncService ..> NtpMode
     WebServerService --> WebServerHal : registers GET /
     WebServerService --> LoggingService : diagnostics
     WebServerService ..> IRequestRef : handle_index()
@@ -741,6 +763,7 @@ classDiagram
         class SdController
         class StreamService
         class ITimeService <<interface>>
+        class TimeSyncService
         class WifiService
     }
     namespace ExtUtil["External (see Diagram 4 - Utilities)"] {
@@ -766,6 +789,7 @@ classDiagram
     SystemOrchestrator --> LoggingService : diagnostics
     SystemOrchestrator --> StreamService : stream control
     SystemOrchestrator --> ITimeService : time ops
+    SystemOrchestrator --> TimeSyncService : set_time override + ntp_sync
     SystemOrchestrator --> WebServerHal : /stream route
     SystemOrchestrator --> RestartHal : deferred restart
     CameraController --> CameraHal : clamps against capabilities
@@ -819,6 +843,8 @@ classDiagram
             +web : WebConfig
             +camera : CameraConfig
             +video : VideoConfig
+            +logging : LoggingConfig
+            +time : TimeConfig
             nested structs hold fixed-size
             char arrays with typed defaults
         }
@@ -864,6 +890,7 @@ The HAL provides abstract interfaces that wrap Arduino/ESP32 hardware calls. Eac
 | `READ_WRITE` | Open for reading/writing; preserves existing content, writes at seek position (maps to `"r+"` in `SdCardHalImpl`) |
 | `GpioHal` | `include/hal/gpio_hal.h` | Thin forwarding wrappers for `pinMode()` and `digitalWrite()`. No logic — pure indirection. |
 | `TimeHal` | `include/hal/time_hal.h` | Forwarding functions for Arduino `millis()`, `delay()`, and microsecond delays. Defines the `millis_t` type alias. |
+| `SntpHal` | `include/hal/sntp_hal.h` | Platform SNTP (network time) client. `start(server)` begins polling an NTP server; each completed synchronization delivers one sync event consumed via `take_sync_event(epoch_out)`; `stop()` ends polling. |
 | `MicHal` | `include/hal/mic_hal.h` | I2S PDM microphone initialization, capture start/stop, and sample read. Returns `MicInitResult` and takes a `MicConfig` (sample rate, bit depth, channels, DMA buffer layout, PDM pins). |
 | `ILogBackend` | `include/hal/log_backend.h` | Abstract interface for log output destinations. Receives fully formatted log lines from `LoggingService`. |
 | `SerialHal` | `include/hal/serial_hal.h` | UART serial port abstraction. Wraps the Arduino `HardwareSerial` interface (`available`, `read`, `write`, `flush`) behind a mockable interface. |
@@ -878,6 +905,7 @@ All concrete HAL implementations live in `src/hal/` and directly call Arduino/ES
 | `CameraHalImpl` | `esp_camera_*` functions, `esp_camera_init()`, `esp_camera_fb_get()`/`esp_camera_fb_return()` |
 | `SdCardHalImpl` | Arduino `SD` library (`SD.begin()`, `File` open/write/read/close/seek) |
 | `NvsHalImpl` | ESP32 `Preferences` library (NVS) — `Preferences::begin()`, `getBytes()`, `putBytes()`, `remove()` |
+| `SntpHalImpl` | lwIP/ESP-IDF SNTP client — `sntp_init()`/`sntp_stop()`, with the sync notification callback capturing each completed synchronization's Unix epoch for `take_sync_event()`. Supports a single client instance per process (the platform callback registration is global). |
 | `RestartHalImpl` | ESP-IDF `esp_timer` one-shot timer calling `esp_restart()` from the timer task once the requested delay elapses |
 | `TimerHalImpl` | ESP-IDF `timer_group` APIs — 1 MHz clock, ISR-based periodic callbacks. `init()` and `stop()` are the sole toggle points for the registered ISR callback: `init()` attaches it, `stop()` removes it (along with pausing the counter) so no delayed alarm dispatch can invoke the callback after stop returns. Removal is idempotent by design — an attach-state flag guards both removal sites (`stop()` and `init()`'s repeat-teardown), since the ESP-IDF v4.4.7 driver frees the interrupt handle in `timer_isr_callback_remove()` without nulling its internally stored handle, making a second unguarded remove a use-after-free. `init()` re-arms the callback on every call; the ESP-IDF v4.4.7 driver re-initializes an in-use timer in place rather than refusing `timer_init()`, so the repeat-teardown in `init()` is what keeps each start cycle clean. `set_frequency()` only retargets the alarm value and does not affect callback attachment: it requires a running timer (one whose `init()` has attached the callback and whose `stop()` has not detached it) — after `stop()`, a restart must go through `init()` before callbacks dispatch again. |
 | `GpioHal` | Arduino `pinMode()`, `digitalWrite()` |
@@ -989,6 +1017,18 @@ Abstract interface for time acquisition. Provides `now()` (current milliseconds)
 `RealTimeService` delegates to the `TimeHal` functions (`hal::get_millis()`, `hal::delay_ms()`). A mock implementation returns a programmable value for deterministic testing.
 
 `RealTimeService` also tracks whether `set_unix_offset()` has been called via an atomic `m_time_set` flag. `is_time_set()` returns this flag, allowing callers to gate time-dependent operations (e.g. SD log writing) until the real-time clock has been set via the `set_time` command.
+
+### TimeSyncService
+
+**File**: `include/time_sync_service.h`
+
+Network time synchronization over the injected `SntpHal`. Configured from the `[time]` section (`time.ntp_mode`: `off` | `startup` | `continuous`, default `off`; `time.ntp_server`, default `pool.ntp.org`). The composition root calls `start_auto_sync()` once after WiFi STA is up and `tick()` from the main loop.
+
+- `off` — never auto-syncs; the clock stays unset until `set_time` (preserves the cold-boot SD-logging gate).
+- `startup` — auto-syncs once; `tick()` stops the SNTP client after the first applied sync.
+- `continuous` — auto-syncs and leaves the client running so the SNTP cadence delivers re-syncs, each applied by `tick()`.
+
+Every applied sync (auto or commanded) routes through `ITimeService::set_unix_offset()`, the same path as the `set_time` command, so gates keyed on `is_time_set()` open identically. A manual `set_time` calls `note_manual_time_set()`, which suppresses auto syncs until reboot or an explicit `sync_now()` (the `ntp_sync` command) and stops a running client so a background re-sync cannot revert the user-set time. `sync_now()` restarts an already-running client so the sync happens immediately rather than on the SNTP cadence, then waits up to 5 s for a completed sync and reports the outcome; it works regardless of mode.
 
 ### LedStateMachine
 

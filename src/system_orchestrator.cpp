@@ -1,5 +1,6 @@
 #include "system_orchestrator.h"
 #include "stream_service.h"
+#include "time_sync_service.h"
 #include "web_auth_util.h"
 #include "time_formatter.h"
 #include "version.h"
@@ -32,7 +33,8 @@ SystemOrchestrator::SystemOrchestrator(VideoController& video,
                                        hal::NvsHal& nvs,
                                        hal::RestartHal& restart,
                                        IHardwarePeripheralManager& hw_periph,
-                                       WifiService& wifi)
+                                       WifiService& wifi,
+                                       TimeSyncService& time_sync)
     : m_video(video)
     , m_camera(camera)
     , m_cmd_handler(cmd_handler)
@@ -46,6 +48,7 @@ SystemOrchestrator::SystemOrchestrator(VideoController& video,
     , m_restart(restart)
     , m_hw_periph(hw_periph)
     , m_wifi(wifi)
+    , m_time_sync(time_sync)
 {
 }
 
@@ -120,6 +123,14 @@ void SystemOrchestrator::register_commands()
                uint8_t* response, size_t& responseLen) -> CommandResult
         {
             return this->handle_set_time(payload, len, response, responseLen);
+        });
+
+    m_cmd_handler.register_handler(
+        CommandCode::NTP_SYNC,
+        [this](const uint8_t* payload, size_t len,
+               uint8_t* response, size_t& responseLen) -> CommandResult
+        {
+            return this->handle_ntp_sync(payload, len, response, responseLen);
         });
 
     m_cmd_handler.register_handler(
@@ -425,6 +436,9 @@ CommandResult SystemOrchestrator::handle_set_time(
     memcpy(&unix_time, payload, sizeof(uint32_t));
 
     m_time.set_unix_offset(unix_time, m_time.now());
+    // The user override wins: a manual set_time suppresses subsequent
+    // NTP auto syncs until reboot or an explicit ntp_sync command.
+    m_time_sync.note_manual_time_set();
     auto now = m_time.localtime();
 
     m_log.info(SUBSYSTEM, "Time set to %lu", static_cast<unsigned long>(unix_time));
@@ -437,6 +451,30 @@ CommandResult SystemOrchestrator::handle_set_time(
         now.tm_sec);
     
     return CommandResult::SUCCESS;
+}
+
+CommandResult SystemOrchestrator::handle_ntp_sync(
+    const uint8_t* /* payload */, size_t /* len */,
+    uint8_t* response, size_t& responseLen)
+{
+    bool synced = m_time_sync.sync_now();
+
+    int written = snprintf(
+        reinterpret_cast<char*>(response),
+        CommandHandler::MAX_RESPONSE_SIZE,
+        "{\"synced\":%s,\"time\":%lu}",
+        synced ? "true" : "false",
+        static_cast<unsigned long>(m_time.unix_now()));
+
+    if (written < 0 ||
+        static_cast<size_t>(written) >= CommandHandler::MAX_RESPONSE_SIZE)
+    {
+        m_log.error(SUBSYSTEM, "NTP sync response too large");
+        return CommandResult::INTERNAL_ERROR;
+    }
+
+    responseLen = static_cast<size_t>(written);
+    return synced ? CommandResult::SUCCESS : CommandResult::INTERNAL_ERROR;
 }
 
 CommandResult SystemOrchestrator::handle_set_config(

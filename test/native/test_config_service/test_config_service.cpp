@@ -43,6 +43,58 @@ static bool any_log_contains(const std::string& needle)
 // ============================================================
 
 /**
+ * @brief parse() treats ntp_mode case-insensitively (ConfigService layer).
+ */
+void test_ntp_mode_case_insensitive()
+{
+    LoggingService log = make_logger();
+    ConfigService svc(log);
+
+    TEST_ASSERT_TRUE(svc.set_config_value("time.ntp_mode", "STARTUP"));
+    char value[CONFIG_FIELD_MAX_LENGTH];
+    TEST_ASSERT_TRUE(svc.get_config_value("time.ntp_mode", value, sizeof(value)));
+    TEST_ASSERT_EQUAL_STRING("startup", value);
+}
+
+/**
+ * @brief time.ntp_server accepts an arbitrary server name.
+ */
+void test_ntp_server_set_get_round_trip()
+{
+    LoggingService log = make_logger();
+    ConfigService svc(log);
+
+    TEST_ASSERT_TRUE(svc.set_config_value("time.ntp_server", "time.nist.gov"));
+    char value[CONFIG_FIELD_MAX_LENGTH];
+    TEST_ASSERT_TRUE(svc.get_config_value("time.ntp_server", value, sizeof(value)));
+    TEST_ASSERT_EQUAL_STRING("time.nist.gov", value);
+}
+
+/**
+ * @brief The [time] settings survive a serialize()/overlay() round trip.
+ */
+void test_ntp_config_serialize_round_trip()
+{
+    LoggingService log = make_logger();
+    ConfigService svc(log);
+
+    TEST_ASSERT_TRUE(svc.set_config_value("time.ntp_mode", "continuous"));
+    TEST_ASSERT_TRUE(svc.set_config_value("time.ntp_server", "time.google.com"));
+
+    char buf[ConfigService::CONFIG_BUFFER_SIZE];
+    svc.serialize(buf, sizeof(buf));
+
+    ConfigService reloaded(log);
+    TEST_ASSERT_TRUE(reloaded.load(reinterpret_cast<const uint8_t*>(buf),
+                                   strlen(buf)));
+    char value[CONFIG_FIELD_MAX_LENGTH];
+    TEST_ASSERT_TRUE(reloaded.get_config_value("time.ntp_mode", value, sizeof(value)));
+    TEST_ASSERT_EQUAL_STRING("continuous", value);
+    TEST_ASSERT_TRUE(reloaded.get_config_value("time.ntp_server", value, sizeof(value)));
+    TEST_ASSERT_EQUAL_STRING("time.google.com", value);
+}
+
+/**
  * @brief config() returns defaults before any load.
  */
 void test_config_has_defaults_before_load()
@@ -880,6 +932,64 @@ void test_sd_enabled_case_insensitive()
 }
 
 // ============================================================
+// Time config keys
+// ============================================================
+
+/**
+ * @brief Time keys default to NTP off with pool.ntp.org.
+ */
+void test_time_keys_defaults()
+{
+    LoggingService log = make_logger();
+    ConfigService svc(log);
+    const ConfigData& cfg = svc.config();
+
+    TEST_ASSERT_EQUAL(NtpMode::OFF, cfg.time.ntp_mode);
+    TEST_ASSERT_EQUAL_STRING("pool.ntp.org", cfg.time.ntp_server);
+
+    char value[CONFIG_FIELD_MAX_LENGTH];
+    TEST_ASSERT_TRUE(svc.get_config_value("time.ntp_mode", value, sizeof(value)));
+    TEST_ASSERT_EQUAL_STRING("off", value);
+    TEST_ASSERT_TRUE(svc.get_config_value("time.ntp_server", value, sizeof(value)));
+    TEST_ASSERT_EQUAL_STRING("pool.ntp.org", value);
+}
+
+/**
+ * @brief ntp_mode accepts every valid value through set/get.
+ */
+void test_ntp_mode_set_get_all_values()
+{
+    LoggingService log = make_logger();
+    ConfigService svc(log);
+    char value[CONFIG_FIELD_MAX_LENGTH];
+
+    TEST_ASSERT_TRUE(svc.set_config_value("time.ntp_mode", "off"));
+    TEST_ASSERT_EQUAL(NtpMode::OFF, svc.config().time.ntp_mode);
+    TEST_ASSERT_TRUE(svc.get_config_value("time.ntp_mode", value, sizeof(value)));
+    TEST_ASSERT_EQUAL_STRING("off", value);
+
+    TEST_ASSERT_TRUE(svc.set_config_value("time.ntp_mode", "startup"));
+    TEST_ASSERT_EQUAL(NtpMode::STARTUP, svc.config().time.ntp_mode);
+
+    TEST_ASSERT_TRUE(svc.set_config_value("time.ntp_mode", "continuous"));
+    TEST_ASSERT_EQUAL(NtpMode::CONTINUOUS, svc.config().time.ntp_mode);
+    TEST_ASSERT_TRUE(svc.get_config_value("time.ntp_mode", value, sizeof(value)));
+    TEST_ASSERT_EQUAL_STRING("continuous", value);
+}
+
+/**
+ * @brief Unrecognized ntp_mode values are rejected and leave the config unchanged.
+ */
+void test_ntp_mode_unrecognized_rejected()
+{
+    LoggingService log = make_logger();
+    ConfigService svc(log);
+
+    TEST_ASSERT_FALSE(svc.set_config_value("time.ntp_mode", "sometimes"));
+    TEST_ASSERT_EQUAL(NtpMode::OFF, svc.config().time.ntp_mode);
+}
+
+// ============================================================
 // Test runner
 // ============================================================
 
@@ -956,6 +1066,14 @@ int main(int argc, char** argv)
     RUN_TEST(test_sd_enabled_set_get_after_set_time);
     RUN_TEST(test_sd_enabled_unrecognized_rejected);
     RUN_TEST(test_sd_enabled_case_insensitive);
+
+    // Time config keys
+    RUN_TEST(test_time_keys_defaults);
+    RUN_TEST(test_ntp_mode_set_get_all_values);
+    RUN_TEST(test_ntp_mode_unrecognized_rejected);
+    RUN_TEST(test_ntp_mode_case_insensitive);
+    RUN_TEST(test_ntp_server_set_get_round_trip);
+    RUN_TEST(test_ntp_config_serialize_round_trip);
 
     return UNITY_END();
 }

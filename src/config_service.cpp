@@ -46,6 +46,8 @@ const char* field_ptr(const ConfigData& cfg, const char* key)
     // Logging
     if (strcmp(key, "logging.serial_min_level") == 0) return cfg.logging.serial_min_level;
     if (strcmp(key, "logging.sd_min_level") == 0)     return cfg.logging.sd_min_level;
+    // Time
+    if (strcmp(key, "time.ntp_server") == 0)          return cfg.time.ntp_server;
     return nullptr;
 }
 
@@ -78,6 +80,8 @@ bool write_field(ConfigData& cfg, const char* key, const char* value)
     // Logging
     else if (strcmp(key, "logging.serial_min_level") == 0) dest = cfg.logging.serial_min_level;
     else if (strcmp(key, "logging.sd_min_level") == 0)     dest = cfg.logging.sd_min_level;
+    // Time
+    else if (strcmp(key, "time.ntp_server") == 0)          dest = cfg.time.ntp_server;
 
     if (dest == nullptr)
     {
@@ -253,6 +257,16 @@ bool read_typed_field(const ConfigData& cfg, const char* key,
         snprintf(value_out, max_len, "%u", cfg.logging.sd_retention_days);
         return true;
     }
+    if (strcmp(key, "time.ntp_mode") == 0)
+    {
+        switch (cfg.time.ntp_mode)
+        {
+            case NtpMode::OFF:        snprintf(value_out, max_len, "off"); break;
+            case NtpMode::STARTUP:    snprintf(value_out, max_len, "startup"); break;
+            case NtpMode::CONTINUOUS: snprintf(value_out, max_len, "continuous"); break;
+        }
+        return true;
+    }
     return false;
 }
 
@@ -409,6 +423,25 @@ bool write_typed_field(ConfigData& cfg, const char* key, const char* value)
         }
         cfg.logging.sd_retention_days = static_cast<uint8_t>(parsed);
         return true;
+    }
+    if (strcmp(key, "time.ntp_mode") == 0)
+    {
+        if (ci_equals(value, "off"))
+        {
+            cfg.time.ntp_mode = NtpMode::OFF;
+            return true;
+        }
+        if (ci_equals(value, "startup"))
+        {
+            cfg.time.ntp_mode = NtpMode::STARTUP;
+            return true;
+        }
+        if (ci_equals(value, "continuous"))
+        {
+            cfg.time.ntp_mode = NtpMode::CONTINUOUS;
+            return true;
+        }
+        return false;
     }
     return false;
 }

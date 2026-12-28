@@ -17,7 +17,9 @@
 #include "mock_restart_hal.h"
 #include "mock_hardware_peripheral_manager.h"
 #include "mock_wifi_hal.h"
+#include "mock_sntp_hal.h"
 #include "wifi_service.h"
+#include "time_sync_service.h"
 #include "time_formatter.h"
 #include "version.h"
 #include <cstring>
@@ -48,6 +50,8 @@ struct TestFixture
     MockHardwarePeripheralManager hw_periph;
     MockWifiHal wifi_hal;
     WifiService wifi_service;
+    MockSntpHal sntp_hal;
+    TimeSyncService time_sync;
     SystemOrchestrator orchestrator;
 
     /**
@@ -69,9 +73,10 @@ struct TestFixture
         , cmd_handler(logger)
         , stream_service(logger)
         , wifi_service(wifi_hal, time, logger)
+        , time_sync(sntp_hal, time, logger)
         , orchestrator(video, camera_ctrl, cmd_handler, time, config, logger,
                        stream_service, web_hal, sd_controller, nvs_hal,
-                       restart_hal, hw_periph, wifi_service)
+                       restart_hal, hw_periph, wifi_service, time_sync)
     {
         camera_hal.init_result = hal::CameraInitResult::SUCCESS;
         camera_ctrl.init();
@@ -103,6 +108,12 @@ struct TestFixture
         {
             config.set_config_value("web.password", web_password);
         }
+
+        // Mirror main.cpp composition: the time sync service starts
+        // auto sync from the loaded config before the orchestrator
+        // comes up (off mode just records the configured server).
+        time_sync.start_auto_sync(config.config().time.ntp_mode,
+                                  config.config().time.ntp_server);
 
         orchestrator.init();
     }
@@ -623,6 +634,68 @@ void test_set_time_invalid_payload()
     TEST_ASSERT_EQUAL_UINT8(
         static_cast<uint8_t>(CommandResult::INVALID_ARGS),
         static_cast<uint8_t>(result));
+}
+
+/**
+ * @brief SET_TIME suppresses subsequent NTP auto syncs (user override wins).
+ */
+void test_set_time_suppresses_ntp_auto_sync()
+{
+    TestFixture f;
+
+    uint32_t unix_time = 1234567890;
+    uint8_t payload[4];
+    memcpy(payload, &unix_time, sizeof(payload));
+
+    dispatch_cmd(f.cmd_handler, CommandCode::SET_TIME, payload, sizeof(payload));
+
+    TEST_ASSERT_TRUE(f.time_sync.is_auto_sync_suppressed());
+}
+
+/**
+ * @brief NTP_SYNC with a completed sync applies the time and reports it.
+ */
+void test_ntp_sync_applies_time_and_reports()
+{
+    TestFixture f;
+
+    f.sntp_hal.push_sync_event(1234567890);
+    uint8_t response[CommandHandler::MAX_RESPONSE_SIZE];
+    size_t response_len = 0;
+
+    CommandResult result = dispatch_cmd(
+        f.cmd_handler, CommandCode::NTP_SYNC,
+        nullptr, 0, response, &response_len);
+
+    TEST_ASSERT_EQUAL_UINT8(
+        static_cast<uint8_t>(CommandResult::SUCCESS),
+        static_cast<uint8_t>(result));
+    TEST_ASSERT_TRUE(f.time.is_time_set());
+    TEST_ASSERT_TRUE(strstr(
+        reinterpret_cast<const char*>(response), "\"synced\":true") != nullptr);
+}
+
+/**
+ * @brief NTP_SYNC without a reachable server reports the failure and
+ *        leaves the clock unset.
+ */
+void test_ntp_sync_without_server_reports_failure()
+{
+    TestFixture f;
+
+    uint8_t response[CommandHandler::MAX_RESPONSE_SIZE];
+    size_t response_len = 0;
+
+    CommandResult result = dispatch_cmd(
+        f.cmd_handler, CommandCode::NTP_SYNC,
+        nullptr, 0, response, &response_len);
+
+    TEST_ASSERT_EQUAL_UINT8(
+        static_cast<uint8_t>(CommandResult::INTERNAL_ERROR),
+        static_cast<uint8_t>(result));
+    TEST_ASSERT_FALSE(f.time.is_time_set());
+    TEST_ASSERT_TRUE(strstr(
+        reinterpret_cast<const char*>(response), "\"synced\":false") != nullptr);
 }
 
 /**
@@ -1777,6 +1850,9 @@ int main()
     RUN_TEST(test_take_photo_uniquifies_same_second_collision);
     RUN_TEST(test_set_time_sets_offset);
     RUN_TEST(test_set_time_invalid_payload);
+    RUN_TEST(test_set_time_suppresses_ntp_auto_sync);
+    RUN_TEST(test_ntp_sync_applies_time_and_reports);
+    RUN_TEST(test_ntp_sync_without_server_reports_failure);
     RUN_TEST(test_set_config_requires_destination);
     RUN_TEST(test_set_config_unknown_destination);
     RUN_TEST(test_set_config_nvs_persists_live_config);
