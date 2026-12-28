@@ -67,7 +67,7 @@ class IStreamService;
  *        is the single owner and executor of all pipeline state.
  *
  * Depends on CameraController for frame capture, SdController for
- * SD I/O (synchronous per-frame writes), TimeService for frame pacing,
+ * SD I/O (synchronous per-frame writes), ITimeService for frame pacing,
  * LoggingService for diagnostics, and ICaptureScheduler for
  * platform-agnostic capture scheduling. The clip/AVI session state
  * (writer, paths, counters, close/rotation flag) lives in the
@@ -116,14 +116,14 @@ class VideoController
          *
          * @param cam       Reference to CameraController for frame capture.
          * @param sd        Reference to SdController for SD file I/O.
-         * @param time      Reference to TimeService for frame pacing.
+         * @param time      Reference to ITimeService for frame pacing.
          * @param log       Reference to LoggingService for diagnostics.
          * @param scheduler Reference to ICaptureScheduler for frame scheduling.
          * @param mic       Optional MicService for audio recording.
          */
         VideoController(CameraController& cam,
                         SdController& sd,
-                        TimeService& time,
+                        ITimeService& time,
                         LoggingService& log,
                         ICaptureScheduler& scheduler,
                         MicService* mic = nullptr);
@@ -677,7 +677,7 @@ class VideoController
         // Dependencies (injected)
         CameraController& m_camera;
         SdController& m_sd;
-        TimeService& m_time;
+        ITimeService& m_time;
         LoggingService& m_log;
         ICaptureScheduler& m_scheduler;
 

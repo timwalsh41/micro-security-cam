@@ -6,7 +6,7 @@
 #include <cstdio>
 #include <cstring>
 
-AviClipSession::AviClipSession(SdController& sd, TimeService& time,
+AviClipSession::AviClipSession(SdController& sd, ITimeService& time,
                                LoggingService& log)
     : m_sd(sd)
     , m_time(time)

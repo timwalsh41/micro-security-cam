@@ -32,7 +32,7 @@ The design follows a layered architecture that separates hardware access from ap
 │                Service / Controller Layer                   │
 │  CameraController    VideoController   LedStateMachine      │
 │  SdController   AviClipSession     StreamService            │
-│  MicService          TimeService         LoggingService     │
+│  MicService          ITimeService        LoggingService     │
 │  ConfigService       IniParser                              │
 │  WifiService         WebServerService    FileService        │
 └─────────────────────────────────────────────────────────────┘
@@ -40,10 +40,10 @@ The design follows a layered architecture that separates hardware access from ap
                          ▼
 ┌─────────────────────────────────────────────────────────────┐
 │                Hardware Abstraction Layer (HAL)             │
-│  CameraHal       SdCardHal      LogBackend                  │
+│  CameraHal       SdCardHal      ILogBackend                 │
 │  GpioHal         TimeHal        WifiHal    SerialHal        │
 │  MicHal          WebServerHal   StreamFrameChannel          │
-│  HardwarePeripheralManager   (shared pin arbitration)       │
+│  IHardwarePeripheralManager  (shared pin arbitration)       │
 └─────────────────────────────────────────────────────────────┘
                          │
                          ▼
@@ -152,7 +152,7 @@ classDiagram
             +read_samples(buffer, count) : size_t
             +is_initialized() : bool
         }
-        class RequestRef <<interface>> {
+        class IRequestRef <<interface>> {
             +uri() : const char*
             +method() : HttpMethod
             +arg(name) : const char*
@@ -169,11 +169,11 @@ classDiagram
             +pull(out, max_len) : size_t
             +close()
         }
-        class LogBackend <<interface>> {
+        class ILogBackend <<interface>> {
             +write(level : LogLevel, line : const char*)
             +tick()
         }
-        class HardwarePeripheralManager <<interface>> {
+        class IHardwarePeripheralManager <<interface>> {
             +cs_signal(signal : SdSignal)
             +update_led(led_on : bool)
             +read_temperature() : float
@@ -232,7 +232,7 @@ classDiagram
         }
         class SdLogWriter {
             -m_sd_controller : SdController&
-            -m_time : TimeService&
+            -m_time : ITimeService&
             -m_min_level : LogLevel
             -m_retention_days : uint8_t
             -m_buffer : char[4096]
@@ -245,7 +245,7 @@ classDiagram
             +current_date() : const char*
         }
         class MultiLogBackend {
-            -m_backends : LogBackend*[4]
+            -m_backends : ILogBackend*[4]
             -m_min_levels : LogLevel[4]
             -m_backend_count : size_t
             -m_registry_mutex : std::mutex
@@ -293,18 +293,18 @@ classDiagram
     TimerHalImpl --|> TimerHal
     WifiHalImpl --|> WifiHal
     WebServerHalImpl --|> WebServerHal
-    AsyncRequestRef ..|> RequestRef
+    AsyncRequestRef ..|> IRequestRef
     AsyncJpegStreamResponse --|> AsyncWebServerResponse
-    SerialLogBackend --|> LogBackend
-    SdLogWriter --|> LogBackend
-    MultiLogBackend --|> LogBackend
-    HardwarePeripheralManagerImpl --|> HardwarePeripheralManager
+    SerialLogBackend --|> ILogBackend
+    SdLogWriter --|> ILogBackend
+    MultiLogBackend --|> ILogBackend
+    HardwarePeripheralManagerImpl --|> IHardwarePeripheralManager
     SerialLogBackend -- SerialHal : writes log lines
     SdLogWriter -- SdController : buffered SD writes
-    SdLogWriter -- TimeService : day rotation timestamps
-    MultiLogBackend -- LogBackend : fans out to
+    SdLogWriter -- ITimeService : day rotation timestamps
+    MultiLogBackend -- ILogBackend : fans out to
     WebServerHalImpl -- AsyncRequestRef : creates per request
-    RequestRef -- StreamFrameChannel : send_stream_response()
+    IRequestRef -- StreamFrameChannel : send_stream_response()
     AsyncJpegStreamResponse -- StreamFrameChannel : pulls parts
 ```
 
@@ -318,7 +318,7 @@ title: "Service Layer - Time, Logging, LED, SD, Streaming, Config, WiFi, Web"
 ---
 classDiagram
     namespace Services["Services"] {
-        class TimeService <<interface>> {
+        class ITimeService <<interface>> {
             +now() : millis_t
             +delay_ms(ms)
             +delay_us(us)
@@ -339,8 +339,8 @@ classDiagram
             ERROR
         }
         class LoggingService {
-            -m_backend : LogBackend&
-            -m_time : TimeService&
+            -m_backend : ILogBackend&
+            -m_time : ITimeService&
             +log(level, subsystem, fmt)
             +debug(subsystem, fmt)
             +info(subsystem, fmt)
@@ -430,8 +430,8 @@ classDiagram
             -m_hal : WebServerHal&
             -m_password : char[]
             +init(config : WebConfig)
-            -handle_index(request : RequestRef&)
-            -check_auth(request : RequestRef&) : bool
+            -handle_index(request : IRequestRef&)
+            -check_auth(request : IRequestRef&) : bool
         }
         class FileService {
             -m_sd : SdController&
@@ -458,12 +458,12 @@ classDiagram
         }
     }
     namespace ExtHal["External (see Diagram 1 - HAL)"] {
-        class LogBackend <<interface>>
+        class ILogBackend <<interface>>
         class SdCardHal <<interface>>
         class NvsHal <<interface>>
         class WifiHal <<interface>>
         class WebServerHal <<interface>>
-        class RequestRef <<interface>>
+        class IRequestRef <<interface>>
         class StreamFrameChannel
     }
     namespace ExtOrch["External (see Diagram 3 - Orchestration)"] {
@@ -473,15 +473,15 @@ classDiagram
         class ConfigData
         class IniParser
     }
-    RealTimeService --|> TimeService
+    RealTimeService --|> ITimeService
     StreamService --|> IStreamService
-    LoggingService --> LogBackend : formats lines
-    LoggingService --> TimeService : timestamps
+    LoggingService --> ILogBackend : formats lines
+    LoggingService --> ITimeService : timestamps
     LoggingService ..> LogLevel
-    LedStateMachine --> TimeService : elapsed time
+    LedStateMachine --> ITimeService : elapsed time
     LedStateMachine ..> LedMode
     SdController --> SdCardHal : file I/O
-    SdController --> TimeService : CS timing
+    SdController --> ITimeService : CS timing
     SdController ..> SdSignal : tick() output
     StreamService *-- "0..8" StreamFrameChannel : stream slots
     StreamService --> LoggingService : diagnostics
@@ -491,14 +491,14 @@ classDiagram
     ConfigService ..> NvsHal : load_nvs()/save_nvs()
     ConfigService ..> SdController : load_sd()/save_sd()
     WifiService --> WifiHal : connection
-    WifiService --> TimeService : timeouts
+    WifiService --> ITimeService : timeouts
     WifiService --> LoggingService : diagnostics
     WebServerService --> WebServerHal : registers GET /
     WebServerService --> LoggingService : diagnostics
-    WebServerService ..> RequestRef : handle_index()
+    WebServerService ..> IRequestRef : handle_index()
     FileService --> SdController_ext : listing / download / log-tail reads
     FileService --> CommandHandler : registers LIST_FILES (0x40)
-    FileService ..> RequestRef : /files, /download, /logs, /log handlers
+    FileService ..> IRequestRef : /files, /download, /logs, /log handlers
     FileService --> LoggingService : diagnostics
 ```
 
@@ -536,7 +536,7 @@ classDiagram
             UNAUTHORIZED = 0x05
             INTERNAL_ERROR = 0xFF
         }
-        class CommandTransport <<interface>> {
+        class ICommandTransport <<interface>> {
             +has_request() : bool
             +read_request(code, payload, payload_len)
             +send_response(result, data, len)
@@ -546,11 +546,11 @@ classDiagram
             -m_handler : CommandHandler&
             -m_password : char[]
             +register_routes(password : const char*)
-            -check_auth(request : RequestRef&) : bool
+            -check_auth(request : IRequestRef&) : bool
             -map_cmd_string(cmd : const char*) : CommandCode
             -dispatch_and_respond(request, code)
-            -handle_status(request : RequestRef&)
-            -handle_control(request : RequestRef&)
+            -handle_status(request : IRequestRef&)
+            -handle_control(request : IRequestRef&)
         }
         class SerialCommandTransport {
             +LINE_BUFFER_SIZE = 128
@@ -566,9 +566,9 @@ classDiagram
             +MAX_RESPONSE_SIZE = 1280
             -m_log : LoggingService&
             -m_handlers : HandlerEntry[16]
-            -m_transports : CommandTransport*[4]
+            -m_transports : ICommandTransport*[4]
             +register_handler(code, handler)
-            +add_transport(transport : CommandTransport&)
+            +add_transport(transport : ICommandTransport&)
             +tick()
             +dispatch(code, payload, len, response, responseLen) : CommandResult
         }
@@ -701,7 +701,7 @@ classDiagram
         -m_sd : SdController&
         -m_nvs : NvsHal&
         -m_restart : RestartHal&
-        -m_hw_periph : HardwarePeripheralManager&
+        -m_hw_periph : IHardwarePeripheralManager&
         -m_wifi : WifiService&
         -m_sd_available : bool
         +init()
@@ -723,7 +723,7 @@ classDiagram
         -handle_list_streams()
         -handle_get_version()
         -handle_reboot()
-        -handle_stream_request(request : RequestRef&)
+        -handle_stream_request(request : IRequestRef&)
     }
     namespace ExtHal["External (see Diagram 1 - HAL)"] {
         class CameraHal <<interface>>
@@ -732,7 +732,7 @@ classDiagram
         class WebServerHal <<interface>>
         class NvsHal <<interface>>
         class RestartHal <<interface>>
-        class HardwarePeripheralManager <<interface>>
+        class IHardwarePeripheralManager <<interface>>
     }
     namespace ExtSvc["External (see Diagram 2 - Services)"] {
         class IStreamService <<interface>>
@@ -740,23 +740,23 @@ classDiagram
         class LoggingService
         class SdController
         class StreamService
-        class TimeService <<interface>>
+        class ITimeService <<interface>>
         class WifiService
     }
     namespace ExtUtil["External (see Diagram 4 - Utilities)"] {
         class ResolvedCameraParams
     }
-    WebCommandTransport --|> CommandTransport
-    SerialCommandTransport --|> CommandTransport
+    WebCommandTransport --|> ICommandTransport
+    SerialCommandTransport --|> ICommandTransport
     CaptureSchedulerEsp32 --|> ICaptureScheduler
-    CommandHandler o--> "0..4" CommandTransport : polled in tick()
+    CommandHandler o--> "0..4" ICommandTransport : polled in tick()
     CommandHandler --> LoggingService : diagnostics
     CommandHandler ..> CommandCode
     CommandHandler ..> CommandResult
     WebCommandTransport --> WebServerHal : registers /status, /control
     WebCommandTransport --> CommandHandler : dispatch()
     SerialCommandTransport --> SerialHal : line protocol
-    SerialCommandTransport --> TimeService : echo timestamps
+    SerialCommandTransport --> ITimeService : echo timestamps
     SystemOrchestrator --> VideoController : record control
     SystemOrchestrator --> VideoController : photo capture
     SystemOrchestrator --> CommandHandler : register handlers
@@ -765,7 +765,7 @@ classDiagram
     SystemOrchestrator --> NvsHal : config save
     SystemOrchestrator --> LoggingService : diagnostics
     SystemOrchestrator --> StreamService : stream control
-    SystemOrchestrator --> TimeService : time ops
+    SystemOrchestrator --> ITimeService : time ops
     SystemOrchestrator --> WebServerHal : /stream route
     SystemOrchestrator --> RestartHal : deferred restart
     CameraController --> CameraHal : clamps against capabilities
@@ -774,7 +774,7 @@ classDiagram
     VideoController --> CameraController : capture cycle
     VideoController --> SdController : sync writes
     VideoController --> LoggingService : diagnostics
-    VideoController --> TimeService : clip duration
+    VideoController --> ITimeService : clip duration
     VideoController --> ICaptureScheduler : frame pacing
     VideoController --> MicService : audio drain (optional)
     VideoController --> "0..1" IStreamService : optional frame sink + viewer teardown
@@ -865,7 +865,7 @@ The HAL provides abstract interfaces that wrap Arduino/ESP32 hardware calls. Eac
 | `GpioHal` | `include/hal/gpio_hal.h` | Thin forwarding wrappers for `pinMode()` and `digitalWrite()`. No logic — pure indirection. |
 | `TimeHal` | `include/hal/time_hal.h` | Forwarding functions for Arduino `millis()`, `delay()`, and microsecond delays. Defines the `millis_t` type alias. |
 | `MicHal` | `include/hal/mic_hal.h` | I2S PDM microphone initialization, capture start/stop, and sample read. Returns `MicInitResult` and takes a `MicConfig` (sample rate, bit depth, channels, DMA buffer layout, PDM pins). |
-| `LogBackend` | `include/hal/log_backend.h` | Abstract interface for log output destinations. Receives fully formatted log lines from `LoggingService`. |
+| `ILogBackend` | `include/hal/log_backend.h` | Abstract interface for log output destinations. Receives fully formatted log lines from `LoggingService`. |
 | `SerialHal` | `include/hal/serial_hal.h` | UART serial port abstraction. Wraps the Arduino `HardwareSerial` interface (`available`, `read`, `write`, `flush`) behind a mockable interface. |
 | `RestartHal` | `include/hal/restart_hal.h` | Deferred device restart. `schedule_restart(delay_ms)` arms a platform restart that fires after the given delay, so a request handler can deliver its response before the device goes down. |
 
@@ -916,15 +916,15 @@ Abstract interface for WiFi operations. Provides STA/AP mode selection, connecti
 
 Abstract interface for HTTP server operations. Uses an **async, callback-driven** model: route handlers are registered as `std::function` closures, and the underlying server calls them when a matching request arrives.
 
-Each request is represented by a per-request `RequestRef` object that provides accessors for URI, method, query args, headers, and an `auth_header()` convenience accessor. Responses are sent through the `RequestRef` object using `send()`.
+Each request is represented by a per-request `IRequestRef` object that provides accessors for URI, method, query args, headers, and an `auth_header()` convenience accessor. Responses are sent through the `IRequestRef` object using `send()`.
 
 | Method | Purpose |
 |--------|---------|
 | `init(port)` | Start the HTTP server on the given port |
-| `on(uri, method, handler)` | Register a route handler (`std::function<void(RequestRef&)>`) |
+| `on(uri, method, handler)` | Register a route handler (`std::function<void(IRequestRef&)>`) |
 | `stop()` | Stop the server |
 
-**`RequestRef`** per-request object:
+**`IRequestRef`** per-request object:
 
 | Method | Purpose |
 |--------|---------|
@@ -980,7 +980,7 @@ Mock HAL classes live in `test/mocks/native_mocks/` and provide configurable ret
 
 ## Service Layer Classes
 
-### TimeService
+### ITimeService
 
 **File**: `include/time_service.h`
 
@@ -1001,7 +1001,7 @@ A pure state machine with no hardware side effects. Operates in four modes:
 - **PULSE_ON** — LED on for a fixed duration, then off.
 - **BLINK** — LED alternates on/off at configurable intervals.
 
-The `tick()` method advances the state machine and returns the desired LED state (`true` = on, `false` = off). Callers are responsible for applying the result to a GPIO pin. Uses an injected `TimeService` for all timing, enabling deterministic testing with mock time.
+The `tick()` method advances the state machine and returns the desired LED state (`true` = on, `false` = off). Callers are responsible for applying the result to a GPIO pin. Uses an injected `ITimeService` for all timing, enabling deterministic testing with mock time.
 
 ### SdController
 
@@ -1123,11 +1123,11 @@ Syslog-style structured logging with wall-clock time, uptime, subsystem name, an
 [2024-01-15 14:30:00] [00001234] [CAMERA] [INFO ] Photo saved successfully
 ```
 
-The wall-clock time is in UTC. The `LogLevel` enum is defined in the `hal` namespace (`hal::LogLevel`) for use by both `LogBackend` implementations and the `LoggingService`. A backward-compatible `using LogLevel = hal::LogLevel` alias is provided.
+The wall-clock time is in UTC. The `LogLevel` enum is defined in the `hal` namespace (`hal::LogLevel`) for use by both `ILogBackend` implementations and the `LoggingService`. A backward-compatible `using LogLevel = hal::LogLevel` alias is provided.
 
-Provides convenience methods (`debug()`, `info()`, `warn()`, `error()`) with printf-style variadic formatting. Delegates output to a pluggable `LogBackend` with level-aware filtering.
+Provides convenience methods (`debug()`, `info()`, `warn()`, `error()`) with printf-style variadic formatting. Delegates output to a pluggable `ILogBackend` with level-aware filtering.
 
-### LogBackend Interface
+### ILogBackend Interface
 
 **File**: `include/hal/log_backend.h`
 
@@ -1137,13 +1137,13 @@ Abstract interface for log output destinations. The interface is level-aware: `w
 
 **Files**: `include/hal/multi_log_backend.h`, `src/hal/multi_log_backend.cpp`
 
-Composite `LogBackend` that fans out log lines to up to 4 child backends, each with its own minimum severity level. This enables independent verbosity control per sink (e.g., serial vs SD card). The `tick()` method propagates to all registered backends, allowing buffered backends to flush. The registry is mutex-protected so a backend can be attached at runtime (the composition root opens the `after_set_time` SD-logging gate from the main loop) while other tasks log; `write()` and `tick()` fan out from a snapshot taken under the lock, so a child backend's I/O never runs while the registry lock is held.
+Composite `ILogBackend` that fans out log lines to up to 4 child backends, each with its own minimum severity level. This enables independent verbosity control per sink (e.g., serial vs SD card). The `tick()` method propagates to all registered backends, allowing buffered backends to flush. The registry is mutex-protected so a backend can be attached at runtime (the composition root opens the `after_set_time` SD-logging gate from the main loop) while other tasks log; `write()` and `tick()` fan out from a snapshot taken under the lock, so a child backend's I/O never runs while the registry lock is held.
 
 ### SdLogWriter
 
 **Files**: `include/hal/sd_log_writer.h`, `src/hal/sd_log_writer.cpp`
 
-Buffered log writer for SD card storage. Implements `hal::LogBackend` to receive formatted log lines, buffers them in internal DRAM (4 KB buffer), and flushes to SD card on `tick()`. Supports daily log file rotation at UTC midnight and configurable retention of old log files.
+Buffered log writer for SD card storage. Implements `hal::ILogBackend` to receive formatted log lines, buffers them in internal DRAM (4 KB buffer), and flushes to SD card on `tick()`. Supports daily log file rotation at UTC midnight and configurable retention of old log files.
 
 - **Log file location**: `/logs/YYYYMMDD.log` (dedicated directory, clean separation from media)
 - **Line format**: Same as serial output: `[YYYY-MM-DD HH:MM:SS] [uptime] [subsystem] [LEVEL ] message`
@@ -1158,7 +1158,7 @@ Buffered log writer for SD card storage. Implements `hal::LogBackend` to receive
 
 **Files**: `include/hal/serial_log_backend.h`, `src/hal/serial_log_backend.cpp`
 
-Concrete `LogBackend` that writes log lines via a `SerialHal` interface. Lines are transmitted atomically (line + CRLF in a single UART write) to prevent interleaving with ESP-IDF UART0 writes from other cores.
+Concrete `ILogBackend` that writes log lines via a `SerialHal` interface. Lines are transmitted atomically (line + CRLF in a single UART write) to prevent interleaving with ESP-IDF UART0 writes from other cores.
 
 ### MicService
 
@@ -1610,7 +1610,7 @@ Top-level system coordinator and command router.
 
 - `VideoController &` — for recording control and photo capture.
 - `CommandHandler &` — for command registration.
-- `TimeService &` — for time operations.
+- `ITimeService &` — for time operations.
 - `ConfigService &` — for configuration access.
 - `LoggingService &` — for diagnostic output.
 - `StreamService &` — for MJPEG stream control.
@@ -1618,7 +1618,7 @@ Top-level system coordinator and command router.
 - `SdController &` — for latching SD availability and config persistence to the SD card.
 - `hal::NvsHal &` — for config persistence to NVS.
 - `hal::RestartHal &` — for scheduling the deferred device restart behind the `REBOOT` command.
-- `HardwarePeripheralManager &` — for the core temperature reported in `GET_STATUS`.
+- `IHardwarePeripheralManager &` — for the core temperature reported in `GET_STATUS`.
 - `WifiService &` — for the local IP address reported in `GET_STATUS`.
 
 #### SD-Optional Boot and Degraded Mode
@@ -1668,7 +1668,7 @@ Every command returns a `CommandResult` enum value:
 
 | Code | Command | Payload | Response Data | Effect |
 |------|---------|---------|---------------|--------|
-| `0x01` | `GET_STATUS` | None | JSON string: `{"recording":bool,"streaming":bool,"sd":bool,"frames":uint32,"file_size":uint32,"connected_streams":uint8,"sd_free_bytes":uint64,"photos":uint16,"videos":uint16,"uptime_ms":uint32,"version":string,"temperature_c":float,"width":uint16,"height":uint16,"stream_frames":uint32,"local_ip":string}` | Returns current recording and streaming subscription state, latched SD availability, frame count, accumulated file size, connected stream count, SD free space plus today's photo/video counts (the latter two are 0 in degraded mode; `sd_free_bytes` covers free space on the card as a full 64-bit value, and the photo/video counts cover today's date directory only), the device uptime in milliseconds from the millis clock, the build-identity version string from `version.h`, the core temperature in degrees Celsius (`HardwarePeripheralManager::read_temperature()`), the applied camera frame dimensions, the cumulative delivered-frame counter the web UI samples to render the preview framerate, and the device's local IPv4 address from `WifiService`. The SD storage stats are cached with a 60 s TTL: the first query after boot or TTL expiry runs one free-space query plus one date-directory scan as CS-arbitrated transactions in the dispatching task context; subsequent queries within the TTL serve the cached values with no SD I/O. No other side effects. |
+| `0x01` | `GET_STATUS` | None | JSON string: `{"recording":bool,"streaming":bool,"sd":bool,"frames":uint32,"file_size":uint32,"connected_streams":uint8,"sd_free_bytes":uint64,"photos":uint16,"videos":uint16,"uptime_ms":uint32,"version":string,"temperature_c":float,"width":uint16,"height":uint16,"stream_frames":uint32,"local_ip":string}` | Returns current recording and streaming subscription state, latched SD availability, frame count, accumulated file size, connected stream count, SD free space plus today's photo/video counts (the latter two are 0 in degraded mode; `sd_free_bytes` covers free space on the card as a full 64-bit value, and the photo/video counts cover today's date directory only), the device uptime in milliseconds from the millis clock, the build-identity version string from `version.h`, the core temperature in degrees Celsius (`IHardwarePeripheralManager::read_temperature()`), the applied camera frame dimensions, the cumulative delivered-frame counter the web UI samples to render the preview framerate, and the device's local IPv4 address from `WifiService`. The SD storage stats are cached with a 60 s TTL: the first query after boot or TTL expiry runs one free-space query plus one date-directory scan as CS-arbitrated transactions in the dispatching task context; subsequent queries within the TTL serve the cached values with no SD I/O. No other side effects. |
 | `0x10` | `START_RECORDING` | None | None | Begins MJPEG video recording to SD. Reuses the running capture loop when streaming is active. Returns `SD_UNAVAILABLE` when the SD card was unavailable at boot (this check takes precedence over state checks), `INVALID_STATE` if already recording or if a previously stopped clip has not finished closing, `INTERNAL_ERROR` if recording fails to start. |
 | `0x11` | `STOP_RECORDING` | None | None | Stops the current recording session. Recording state clears immediately; when streaming mode remains active the clip is finalized by the next frame callback, otherwise the capture pipeline is torn down synchronously (bounded) and all connected viewers are closed. Idempotent no-op if not recording. |
 | `0x12` | `TAKE_PHOTO` | None | None | Captures a single JPEG frame from the camera, writes it to the SD card as a standalone JPEG file, and returns the file path. Returns `SD_UNAVAILABLE` when the SD card was unavailable at boot (this check takes precedence over state checks, and no camera capture is performed). Works while recording and/or streaming are active (the photo is an executor request served at an activation boundary). Returns `INTERNAL_ERROR` if capture or write fails. |
@@ -1803,7 +1803,7 @@ Orchestrates MJPEG video recording to SD card. Coordinates camera frame capture,
 
 - `CameraController &` — for frame capture (capture/get/release cycle).
 - `SdController &` — for SD file I/O via synchronous API (write, seek, create directory).
-- `TimeService &` — for clip duration tracking (elapsed time checks).
+- `ITimeService &` — for clip duration tracking (elapsed time checks).
 - `LoggingService &` — for diagnostic output.
 - `ICaptureScheduler &` — for platform-agnostic capture scheduling. The scheduler invokes `capture_and_dispatch_frame()` at the configured FPS interval. On ESP32, `CaptureSchedulerEsp32` handles FreeRTOS task creation, timer ISR, and task notifications. On native, `MockCaptureScheduler` invokes the callback synchronously.
 - `AviClipSession` — owned; the clip/AVI session owner (writer, clip paths, per-clip counters, close/rotation request). All clip operations except the lock-free `append_frame()` pump path run under the owning controller's executor token (locking contract in `include/avi_clip_session.h`).
@@ -2395,12 +2395,12 @@ All objects are private members of the `CameraRunnerImpl` singleton. The `SdCont
 
 ### Shared Pin Protocol
 
-On the ESP32S3 Sense platform, GPIO 21 is shared between the LED (active LOW) and the SD card chip-select (active LOW). `HardwarePeripheralManager` provides the abstract interface for this arbitration, and `HardwarePeripheralManagerImpl` implements it using a FreeRTOS mutex. The `SdController` callback delegates to `HardwarePeripheralManager::cs_signal()`, and the LED update is driven by `HardwarePeripheralManager::update_led()`.
+On the ESP32S3 Sense platform, GPIO 21 is shared between the LED (active LOW) and the SD card chip-select (active LOW). `IHardwarePeripheralManager` provides the abstract interface for this arbitration, and `HardwarePeripheralManagerImpl` implements it using a FreeRTOS mutex. The `SdController` callback delegates to `IHardwarePeripheralManager::cs_signal()`, and the LED update is driven by `IHardwarePeripheralManager::update_led()`.
 
 ### Initialization Sequence
 
 1. **Platform init** — `PlatformInitializer::init()` configures ESP-IDF and basic hardware.
-2. **LED init** — GPIO 21 configured as output via `HardwarePeripheralManager::setup_shared_pin()`, LED set to OFF via `LedStateMachine`.
+2. **LED init** — GPIO 21 configured as output via `IHardwarePeripheralManager::setup_shared_pin()`, LED set to OFF via `LedStateMachine`.
 3. **SD card init (optional)** — `SdController::init_card()` mounts the SD card. A missing card (`NO_SD_CARD`) or a failed initialization (`HW_INIT_FAILURE`) does not abort boot: the failure is logged and the system proceeds in streaming-only degraded mode (see [SD-Optional Boot and Degraded Mode](#sd-optional-boot-and-degraded-mode)).
 4. **Config load** — Compiled-in defaults are overlaid from NVS (`ConfigService::load_nvs()`, using a saved config blob when its schema version matches), then from `/config.ini` on the SD card when readable (`ConfigService::load_sd()`). Precedence: defaults < NVS < SD file.
 5. **Camera init** — Builds a `ResolvedCameraParams` from `CameraImageConfig` (resolution + JPEG quality from config) via `build_camera_config()`, which maps the resolution string to framesize/dimensions. The camera controller then clamps the config against `CameraHal::get_capabilities()` at init time.
@@ -2409,7 +2409,7 @@ On the ESP32S3 Sense platform, GPIO 21 is shared between the LED (active LOW) an
 8. **WiFi init** — `WifiService::init()` connects to STA when an SSID is configured (with a timeout); with the blank default SSID it starts AP mode directly.
 9. **Web route registration** — `SystemOrchestrator::init()` registers all command handlers and the `/stream` route, `SerialCommandTransport` is added to the `CommandHandler`, and `WebCommandTransport::register_routes()` wires the `/status` and `/control` endpoints. `WebServerService::init()` then registers the `/` landing page route and starts the HTTP server. All routes attach to the route table before the server begins listening: `WebServerHalImpl` buffers registrations made before the server exists and attaches them before `begin()`.
 10. **Serial transport init** — `SerialCommandTransport::init(115200)` initialises the UART command interface. The transport is registered with `CommandHandler` via `add_transport()`.
-11. **SD logging init** — The `SerialLogBackend` attaches to the `MultiLogBackend` first (at the top of `init()`), so boot messages reach the console. When `[logging] sd_enabled` is not `false` and the card is usable, the `SdLogWriter` is constructed after the config load: mode `true` attaches it to the `MultiLogBackend` immediately; mode `after_set_time` attaches it from `loop()` the first time `TimeService::is_time_set()` reports the wall clock set (then logs and flushes one line so `/logs` serves data immediately); mode `false` never constructs it. With no card the sink is never constructed, leaving serial-only logging.
+11. **SD logging init** — The `SerialLogBackend` attaches to the `MultiLogBackend` first (at the top of `init()`), so boot messages reach the console. When `[logging] sd_enabled` is not `false` and the card is usable, the `SdLogWriter` is constructed after the config load: mode `true` attaches it to the `MultiLogBackend` immediately; mode `after_set_time` attaches it from `loop()` the first time `ITimeService::is_time_set()` reports the wall clock set (then logs and flushes one line so `/logs` serves data immediately); mode `false` never constructs it. With no card the sink is never constructed, leaving serial-only logging.
 
 ### Main Loop
 
@@ -2419,7 +2419,7 @@ The `loop()` function runs on regular intervals to tick the major services to ha
 loop():
   1. Tick CommandHandler (polls command transports, dispatches commands)
   2. Tick SystemOrchestrator (schedule evaluation, mode transitions)
-  3. Tick LedStateMachine → apply LED state via HardwarePeripheralManager
+  3. Tick LedStateMachine → apply LED state via IHardwarePeripheralManager
   4. Periodic heartbeat log (core temperature reading)
   5. Open the after_set_time SD-logging gate once the wall clock is set;
      every second, tick MultiLogBackend → flush/rotate the SD log sink
@@ -2493,13 +2493,13 @@ sequenceDiagram
     MAIN ->> WCT : register_routes(password)
     activate WCT
 
-    WCT ->> WSH : on("/status", GET, [this](RequestRef& req) { handle_status(req)#59; })
+    WCT ->> WSH : on("/status", GET, [this](IRequestRef& req) { handle_status(req)#59; })
     activate WSH
     note right of WSH: Lambda captures this —<br/>no static trampoline
     WSH -->> WCT : ok
     deactivate WSH
 
-    WCT ->> WSH : on("/control", GET, [this](RequestRef& req) { handle_control(req)#59; })
+    WCT ->> WSH : on("/control", GET, [this](IRequestRef& req) { handle_control(req)#59; })
     activate WSH
     note right of WSH: Same pattern for<br/>/control route
     WSH -->> WCT : ok

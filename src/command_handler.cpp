@@ -24,7 +24,7 @@ void CommandHandler::register_handler(CommandCode code,
                 static_cast<uint8_t>(code));
 }
 
-void CommandHandler::add_transport(CommandTransport& transport)
+void CommandHandler::add_transport(ICommandTransport& transport)
 {
     if (m_transport_count >= MAX_TRANSPORTS)
     {

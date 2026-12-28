@@ -3,7 +3,7 @@
 
 using hal::millis_t;
 
-LedStateMachine::LedStateMachine(TimeService& time)
+LedStateMachine::LedStateMachine(ITimeService& time)
     : m_time(time)
 {
 }
@@ -29,7 +29,7 @@ bool LedStateMachine::tick()
 
         case LedMode::PULSE_ON:
         {
-            millis_t elapsed = TimeService::elapsed_ms(m_last_state_change_ms, m_time.now());
+            millis_t elapsed = ITimeService::elapsed_ms(m_last_state_change_ms, m_time.now());
             if (elapsed > m_on_duration_ms)
             {
                 m_mode = LedMode::OFF;
@@ -40,7 +40,7 @@ bool LedStateMachine::tick()
 
         case LedMode::BLINK:
         {
-            millis_t elapsed = TimeService::elapsed_ms(m_last_state_change_ms, m_time.now());
+            millis_t elapsed = ITimeService::elapsed_ms(m_last_state_change_ms, m_time.now());
 
             if (m_blink_phase_on)
             {

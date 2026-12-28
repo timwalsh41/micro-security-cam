@@ -23,7 +23,7 @@ constexpr hal::millis_t SD_STATS_TTL_MS = 60000;
 SystemOrchestrator::SystemOrchestrator(VideoController& video,
                                        CameraController& camera,
                                        CommandHandler& cmd_handler,
-                                       TimeService& time,
+                                       ITimeService& time,
                                        ConfigService& config,
                                        LoggingService& log,
                                        StreamService& streams,
@@ -31,7 +31,7 @@ SystemOrchestrator::SystemOrchestrator(VideoController& video,
                                        SdController& sd,
                                        hal::NvsHal& nvs,
                                        hal::RestartHal& restart,
-                                       HardwarePeripheralManager& hw_periph,
+                                       IHardwarePeripheralManager& hw_periph,
                                        WifiService& wifi)
     : m_video(video)
     , m_camera(camera)
@@ -701,13 +701,13 @@ void SystemOrchestrator::register_stream_route()
     m_stream_password[sizeof(m_stream_password) - 1] = '\0';
 
     m_web.on("/stream", hal::HttpMethod::GET,
-             [this](hal::RequestRef& request)
+             [this](hal::IRequestRef& request)
              {
                  this->handle_stream_request(request);
              });
 }
 
-void SystemOrchestrator::handle_stream_request(hal::RequestRef& request)
+void SystemOrchestrator::handle_stream_request(hal::IRequestRef& request)
 {
     // Basic auth using the register-time password snapshot.
     const char* auth = request.auth_header();
@@ -801,13 +801,13 @@ void SystemOrchestrator::register_update_route()
     m_update_password[sizeof(m_update_password) - 1] = '\0';
 
     m_web.on("/update", hal::HttpMethod::POST,
-             [this](hal::RequestRef& request)
+             [this](hal::IRequestRef& request)
              {
                  this->handle_update_request(request);
              });
 }
 
-void SystemOrchestrator::handle_update_request(hal::RequestRef& request)
+void SystemOrchestrator::handle_update_request(hal::IRequestRef& request)
 {
     // Config updates carry credentials, so like the config commands
     // they are only served when a web password is configured.

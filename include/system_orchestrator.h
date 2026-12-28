@@ -40,7 +40,7 @@ class SystemOrchestrator
          * @param video      Reference to VideoController for recording control.
          * @param camera     Reference to CameraController for photo capture.
          * @param cmd_handler Reference to CommandHandler for command registration.
-         * @param time       Reference to TimeService for time operations.
+         * @param time       Reference to ITimeService for time operations.
          * @param config     Reference to ConfigService for configuration.
          * @param log        Reference to LoggingService for logging.
          * @param streams    Reference to StreamService for MJPEG stream control.
@@ -49,7 +49,7 @@ class SystemOrchestrator
          *                   config persistence to the SD card.
          * @param nvs        Reference to NvsHal for config persistence to NVS.
          * @param restart    Reference to RestartHal for deferred device restart.
-         * @param hw_periph  Reference to HardwarePeripheralManager for core
+         * @param hw_periph  Reference to IHardwarePeripheralManager for core
          *                   temperature telemetry.
          * @param wifi       Reference to WifiService for the local IP
          *                   reported in GET_STATUS.
@@ -57,7 +57,7 @@ class SystemOrchestrator
         SystemOrchestrator(VideoController& video,
                            CameraController& camera,
                            CommandHandler& cmd_handler,
-                           TimeService& time,
+                           ITimeService& time,
                            ConfigService& config,
                            LoggingService& log,
                            StreamService& streams,
@@ -65,7 +65,7 @@ class SystemOrchestrator
                            SdController& sd,
                            hal::NvsHal& nvs,
                            hal::RestartHal& restart,
-                           HardwarePeripheralManager& hw_periph,
+                           IHardwarePeripheralManager& hw_periph,
                            WifiService& wifi);
 
         /**
@@ -102,7 +102,7 @@ class SystemOrchestrator
         VideoController& m_video;
         CameraController& m_camera;
         CommandHandler& m_cmd_handler;
-        TimeService& m_time;
+        ITimeService& m_time;
         ConfigService& m_config;
         LoggingService& m_log;
         StreamService& m_streams;
@@ -110,7 +110,7 @@ class SystemOrchestrator
         SdController& m_sd;
         hal::NvsHal& m_nvs;
         hal::RestartHal& m_restart;
-        HardwarePeripheralManager& m_hw_periph;
+        IHardwarePeripheralManager& m_hw_periph;
         WifiService& m_wifi;
 
         /** Latched SD availability snapshot from init(). */
@@ -177,10 +177,10 @@ class SystemOrchestrator
                                     uint8_t* response, size_t& responseLen);
 
         /** @brief Handler for GET /stream — registers a viewer slot. */
-        void handle_stream_request(hal::RequestRef& request);
+        void handle_stream_request(hal::IRequestRef& request);
 
         /** @brief Handler for POST /update — bulk config overlay + save. */
-        void handle_update_request(hal::RequestRef& request);
+        void handle_update_request(hal::IRequestRef& request);
 };
 
 #endif // SYSTEM_ORCHESTRATOR_H

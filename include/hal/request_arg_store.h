@@ -11,7 +11,7 @@
  * @file request_arg_store.h
  * @brief Per-request query-parameter value store with stable pointers.
  *
- * A RequestRef::arg() implementation must let a handler hold the value
+ * An IRequestRef::arg() implementation must let a handler hold the value
  * of one parameter while reading another (e.g. key + value, dir +
  * start). A single shared scratch buffer breaks that contract: the
  * second read overwrites the first value, so handlers silently see the

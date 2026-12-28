@@ -7,7 +7,7 @@
  *
  * CameraRunner is a singleton that encapsulates the entire application
  * initialization and loop logic. It owns all service objects, HAL
- * implementations, and the HardwarePeripheralManager as private members.
+ * implementations, and the IHardwarePeripheralManager as private members.
  *
  * This header contains no FreeRTOS includes and no hardware-specific code;
  * all platform-specific code lives in the implementation file.

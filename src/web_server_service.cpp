@@ -18,7 +18,7 @@ void WebServerService::init(const ConfigData::WebConfig& config)
     // Register the landing page route before the HAL starts the HTTP
     // server, so the route table is complete before requests are served.
     m_hal.on("/", hal::HttpMethod::GET,
-             [this](hal::RequestRef& request)
+             [this](hal::IRequestRef& request)
              {
                  this->handle_index(request);
              });
@@ -40,7 +40,7 @@ void WebServerService::init(const ConfigData::WebConfig& config)
 // Route handlers
 // ============================================================
 
-void WebServerService::handle_index(hal::RequestRef& request)
+void WebServerService::handle_index(hal::IRequestRef& request)
 {
     if (!check_auth(request))
     {
@@ -55,7 +55,7 @@ void WebServerService::handle_index(hal::RequestRef& request)
     request.send(200, "text/html", web_ui_html());
 }
 
-bool WebServerService::check_auth(hal::RequestRef& request)
+bool WebServerService::check_auth(hal::IRequestRef& request)
 {
     const char* auth = request.auth_header();
 

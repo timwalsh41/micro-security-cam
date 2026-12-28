@@ -7,7 +7,7 @@
 
 /**
  * @file serial_log_backend.h
- * @brief LogBackend implementation that outputs to a SerialHal interface.
+ * @brief ILogBackend implementation that outputs to a SerialHal interface.
  *
  * Delegates write output to an injected SerialHal. The serial port is
  * initialised by the concrete SerialHal constructor.
@@ -18,11 +18,11 @@ namespace hal
 
 /**
  * @class SerialLogBackend
- * @brief Concrete LogBackend that writes log lines via a SerialHal.
+ * @brief Concrete ILogBackend that writes log lines via a SerialHal.
  *
  * Accepts a SerialHal reference for output.
  */
-class SerialLogBackend : public LogBackend
+class SerialLogBackend : public ILogBackend
 {
     public:
         /**

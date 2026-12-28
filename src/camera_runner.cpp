@@ -46,7 +46,7 @@ using hal::millis_t;
  *
  * This singleton encapsulates the entire application initialization and
  * loop logic. All objects are private members, not in an anonymous namespace.
- * The HardwarePeripheralManager is created internally (no injection).
+ * The IHardwarePeripheralManager is created internally (no injection).
  */
 
 namespace constants
@@ -112,7 +112,7 @@ public:
         m_led_sm.set_mode(LedMode::BLINK, 250, 250);
         {
             auto now = m_real_time.now();
-            while (TimeService::elapsed_ms(now, m_real_time.now()) < 3000)
+            while (ITimeService::elapsed_ms(now, m_real_time.now()) < 3000)
             {
                 m_hw_periph.update_led(m_led_sm.tick());
                 m_real_time.delay_ms(constants::LED_TICK_TIME_MS);

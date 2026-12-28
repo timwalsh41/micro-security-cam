@@ -28,7 +28,7 @@ enum class LedMode : uint8_t
  * @class LedStateMachine
  * @brief State machine that determines the desired LED state.
  *
- * Uses an injected TimeService for time acquisition, enabling
+ * Uses an injected ITimeService for time acquisition, enabling
  * deterministic testing with a mock.
  */
 class LedStateMachine
@@ -36,9 +36,9 @@ class LedStateMachine
     public:
         /**
          * @brief Constructs a LedStateMachine with the given time source.
-         * @param time Reference to a TimeService used for elapsed-time calculations.
+         * @param time Reference to an ITimeService used for elapsed-time calculations.
          */
-        explicit LedStateMachine(TimeService& time);
+        explicit LedStateMachine(ITimeService& time);
 
         /**
          * @brief Sets the operating mode and associated timing parameters.
@@ -61,7 +61,7 @@ class LedStateMachine
         bool tick();
 
     private:
-        TimeService& m_time;
+        ITimeService& m_time;
         LedMode m_mode{LedMode::OFF};
         hal::millis_t m_on_duration_ms{0};
         hal::millis_t m_off_duration_ms{0};

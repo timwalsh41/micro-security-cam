@@ -25,7 +25,7 @@ namespace hal
 
 /**
  * @class AsyncRequestRef
- * @brief RequestRef implementation wrapping AsyncWebServerRequest.
+ * @brief IRequestRef implementation wrapping AsyncWebServerRequest.
  *
  * Created on the stack in the route callback and passed directly
  * to the handler. All string accessors copy to internal storage
@@ -33,7 +33,7 @@ namespace hal
  * parameters are stored per name (RequestArgStore), so a handler can
  * hold one parameter's value while reading another.
  */
-class AsyncRequestRef : public RequestRef
+class AsyncRequestRef : public IRequestRef
 {
     public:
         explicit AsyncRequestRef(AsyncWebServerRequest* request);
@@ -111,7 +111,7 @@ class WebServerHalImpl : public WebServerHal
 
         bool init(uint16_t port) override;
         void on(const char* uri, HttpMethod method,
-                std::function<void(RequestRef&)> handler) override;
+                std::function<void(IRequestRef&)> handler) override;
         void stop() override;
 
     private:
@@ -120,7 +120,7 @@ class WebServerHalImpl : public WebServerHal
         {
             std::string uri;
             HttpMethod method;
-            std::function<void(RequestRef&)> handler;
+            std::function<void(IRequestRef&)> handler;
         };
 
         AsyncWebServer* m_server{nullptr};
@@ -136,7 +136,7 @@ class WebServerHalImpl : public WebServerHal
          */
         static void register_route(AsyncWebServer& server, const char* uri,
                                    HttpMethod method,
-                                   std::function<void(RequestRef&)> handler);
+                                   std::function<void(IRequestRef&)> handler);
 };
 
 } // namespace hal

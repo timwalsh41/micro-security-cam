@@ -5,12 +5,12 @@
 
 /**
  * @file mock_hardware_peripheral_manager.h
- * @brief Configurable mock HardwarePeripheralManager for native tests.
+ * @brief Configurable mock IHardwarePeripheralManager for native tests.
  *
  * Provides a configurable core-temperature reading; the pin/LED
  * operations are no-ops (there is no shared pin in native tests).
  */
-class MockHardwarePeripheralManager : public HardwarePeripheralManager
+class MockHardwarePeripheralManager : public IHardwarePeripheralManager
 {
     public:
         /** Temperature returned by read_temperature(). */

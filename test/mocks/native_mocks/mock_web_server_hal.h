@@ -10,7 +10,7 @@
 
 /**
  * @file mock_web_server_hal.h
- * @brief Configurable mock WebServerHal and RequestRef for native unit tests.
+ * @brief Configurable mock WebServerHal and IRequestRef for native unit tests.
  *
  * Captures route registrations (with handlers) and simulates request
  * dispatch via simulate_request(). Tests configure the mock request
@@ -20,13 +20,13 @@
 
 /**
  * @class MockRequestRef
- * @brief RequestRef implementation for native tests.
+ * @brief IRequestRef implementation for native tests.
  *
  * All request state (URI, method, args, headers, auth) is configurable
  * via public members and set_* helpers. Response data is captured in
  * the responses vector for test assertions.
  */
-class MockRequestRef : public hal::RequestRef
+class MockRequestRef : public hal::IRequestRef
 {
     public:
         // ============================================================
@@ -390,7 +390,7 @@ class MockWebServerHal : public hal::WebServerHal
         {
             std::string uri;
             hal::HttpMethod method;
-            std::function<void(hal::RequestRef&)> handler;
+            std::function<void(hal::IRequestRef&)> handler;
         };
         std::vector<RouteRecord> registered_routes;
 
@@ -413,7 +413,7 @@ class MockWebServerHal : public hal::WebServerHal
         }
 
         void on(const char* uri, hal::HttpMethod method,
-                std::function<void(hal::RequestRef&)> handler) override
+                std::function<void(hal::IRequestRef&)> handler) override
         {
             registered_routes.push_back({uri, method, std::move(handler)});
         }

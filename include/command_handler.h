@@ -41,7 +41,7 @@ class CommandHandler
         explicit CommandHandler(LoggingService& log);
 
         void register_handler(CommandCode code, CommandHandlerFn handler);
-        void add_transport(CommandTransport& transport);
+        void add_transport(ICommandTransport& transport);
         void tick();
 
         CommandResult dispatch(CommandCode code,
@@ -64,7 +64,7 @@ class CommandHandler
         HandlerEntry m_handlers[MAX_HANDLERS]{};
         size_t m_handler_count{0};
 
-        CommandTransport* m_transports[MAX_TRANSPORTS]{};
+        ICommandTransport* m_transports[MAX_TRANSPORTS]{};
         size_t m_transport_count{0};
 };
 

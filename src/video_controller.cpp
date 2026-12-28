@@ -31,7 +31,7 @@ thread_local bool t_executor_context = false;
 
 VideoController::VideoController(CameraController& cam,
                                  SdController& sd,
-                                 TimeService& time,
+                                 ITimeService& time,
                                  LoggingService& log,
                                  ICaptureScheduler& scheduler,
                                  MicService* mic)

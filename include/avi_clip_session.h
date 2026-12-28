@@ -53,10 +53,10 @@ class AviClipSession
          * @brief Constructs the session with injected dependencies.
          *
          * @param sd  SdController for clip file I/O.
-         * @param time TimeService for clip timestamps.
+         * @param time ITimeService for clip timestamps.
          * @param log  LoggingService for diagnostics.
          */
-        AviClipSession(SdController& sd, TimeService& time, LoggingService& log);
+        AviClipSession(SdController& sd, ITimeService& time, LoggingService& log);
 
         /**
          * @brief Configures the session.
@@ -216,7 +216,7 @@ class AviClipSession
         static constexpr const char* SUBSYSTEM = "CLIP";
 
         SdController& m_sd;
-        TimeService& m_time;
+        ITimeService& m_time;
         LoggingService& m_log;
 
         AviWriter m_avi_writer;

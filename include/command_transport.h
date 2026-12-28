@@ -55,10 +55,10 @@ enum class CommandResult : uint8_t
  * polling methods as no-ops and call CommandHandler::dispatch()
  * directly.
  */
-class CommandTransport
+class ICommandTransport
 {
     public:
-        virtual ~CommandTransport() = default;
+        virtual ~ICommandTransport() = default;
 
         /**
          * @brief Check if a complete request is available.

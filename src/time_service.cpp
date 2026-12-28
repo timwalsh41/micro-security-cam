@@ -4,10 +4,10 @@
 using hal::millis_t;
 
 // ============================================================
-// TimeService
+// ITimeService
 // ============================================================
 
-millis_t TimeService::elapsed_ms(hal::millis_t since, hal::millis_t now)
+millis_t ITimeService::elapsed_ms(hal::millis_t since, hal::millis_t now)
 {
     // rollover safe for unsigned integer types
     return now - since;

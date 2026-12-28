@@ -7,7 +7,7 @@
 
 /**
  * @file hardware_peripheral_manager_impl.h
- * @brief ESP32 implementation of HardwarePeripheralManager.
+ * @brief ESP32 implementation of IHardwarePeripheralManager.
  *
  * Uses FreeRTOS semaphores for shared GPIO pin arbitration between
  * the SD card chip-select and the LED. Directly calls ESP32 APIs
@@ -16,13 +16,13 @@
 
 /**
  * @class HardwarePeripheralManagerImpl
- * @brief ESP32 concrete implementation of HardwarePeripheralManager.
+ * @brief ESP32 concrete implementation of IHardwarePeripheralManager.
  *
  * Manages the shared GPIO 21 pin (LED/SD CS) using a FreeRTOS mutex
  * for arbitration between SD card transactions and LED updates.
  * Provides ESP32 core temperature reading.
  */
-class HardwarePeripheralManagerImpl : public HardwarePeripheralManager
+class HardwarePeripheralManagerImpl : public IHardwarePeripheralManager
 {
 public:
     /**

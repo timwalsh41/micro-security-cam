@@ -5,7 +5,7 @@
 #include <cstdlib>
 
 SerialCommandTransport::SerialCommandTransport(hal::SerialHal& serial,
-                                               TimeService& time)
+                                               ITimeService& time)
 : m_serial(serial)
 , m_time(time)
 , m_line_pos(0)

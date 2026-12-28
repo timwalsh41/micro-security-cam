@@ -10,7 +10,7 @@
 
 /**
  * @file sd_log_writer.h
- * @brief LogBackend implementation that writes log lines to an SD card file.
+ * @brief ILogBackend implementation that writes log lines to an SD card file.
  *
  * Buffers log lines in internal DRAM and flushes them to the SD card
  * on each tick(). Supports daily log file rotation at UTC midnight
@@ -23,7 +23,7 @@
  * @class SdLogWriter
  * @brief Buffered log writer for SD card storage.
  *
- * Implements hal::LogBackend to receive formatted log lines,
+ * Implements hal::ILogBackend to receive formatted log lines,
  * buffers them in internal DRAM, and flushes to SD card on tick().
  * Supports daily log file rotation and configurable retention.
  *
@@ -32,7 +32,7 @@
  * serializes the buffer and rotation state and is held across the
  * buffered flush I/O.
  */
-class SdLogWriter : public hal::LogBackend
+class SdLogWriter : public hal::ILogBackend
 {
     public:
         /**
@@ -54,12 +54,12 @@ class SdLogWriter : public hal::LogBackend
          * @brief Constructs an SdLogWriter with the given dependencies.
          *
          * @param sd_controller     Reference to SdController for SD I/O.
-         * @param time              Reference to TimeService for timestamps.
+         * @param time              Reference to ITimeService for timestamps.
          * @param min_level         Minimum log severity level to write.
          * @param sd_retention_days Number of days to retain old log files (default: 7).
          */
         explicit SdLogWriter(SdController& sd_controller,
-                             TimeService& time,
+                             ITimeService& time,
                              hal::LogLevel min_level = hal::LogLevel::INFO,
                              uint8_t sd_retention_days = 7);
 
@@ -109,7 +109,7 @@ class SdLogWriter : public hal::LogBackend
         char m_current_date[9];
 
         SdController& m_sd_controller;
-        TimeService& m_time;
+        ITimeService& m_time;
         hal::LogLevel m_min_level;
         uint8_t m_retention_days;
 

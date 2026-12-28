@@ -11,7 +11,7 @@
  * @brief Syslog-style logging service with severity levels and subsystem tagging.
  *
  * Provides a structured logging interface with:
- * - Timestamp from TimeService (millisecond resolution)
+ * - Timestamp from ITimeService (millisecond resolution)
  * - Subsystem name (e.g. "Camera", "SD", "Main")
  * - Severity level (DEBUG, INFO, WARNING, ERROR)
  * - Printf-style variadic message formatting
@@ -21,7 +21,7 @@
  *   [00001234] [Camera] [INFO ] Photo saved successfully
  * @endcode
  *
- * The service delegates formatted output to a pluggable LogBackend
+ * The service delegates formatted output to a pluggable ILogBackend
  * (e.g. SerialLogBackend, or a future SD/network backend).
  */
 
@@ -37,7 +37,7 @@ using LogLevel = hal::LogLevel;
  * @brief Syslog-style logging with configurable backend.
  *
  * Formats log messages with timestamp, subsystem, and severity,
- * then delegates to an injected LogBackend for output.
+ * then delegates to an injected ILogBackend for output.
  */
 class LoggingService
 {
@@ -48,7 +48,7 @@ class LoggingService
          * @param backend The output backend (SerialLogBackend, etc.).
          * @param time    The time service for timestamps.
          */
-        LoggingService(hal::LogBackend& backend, TimeService& time);
+        LoggingService(hal::ILogBackend& backend, ITimeService& time);
 
         /**
          * @brief Log a message at the given severity level.
@@ -102,8 +102,8 @@ class LoggingService
         static constexpr size_t MAX_LOG_LINE_LENGTH = 256;
 
     private:
-        hal::LogBackend& m_backend;
-        TimeService& m_time;
+        hal::ILogBackend& m_backend;
+        ITimeService& m_time;
 
         /**
          * @brief Core logging implementation that accepts a va_list.

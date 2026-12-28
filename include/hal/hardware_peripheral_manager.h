@@ -14,16 +14,16 @@
  */
 
 /**
- * @class HardwarePeripheralManager
+ * @class IHardwarePeripheralManager
  * @brief Abstract interface for managing shared hardware peripherals.
  *
  * Pure virtual interface with no platform dependencies. Concrete
  * implementations handle FreeRTOS mutexes and ESP32-specific APIs.
  */
-class HardwarePeripheralManager
+class IHardwarePeripheralManager
 {
 public:
-    virtual ~HardwarePeripheralManager() = default;
+    virtual ~IHardwarePeripheralManager() = default;
 
     /**
      * @brief Drives the shared GPIO pin for SD card chip-select signaling.

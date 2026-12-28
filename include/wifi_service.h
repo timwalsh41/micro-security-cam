@@ -24,7 +24,7 @@ class WifiService
          * @param time Time service for elapsed/delay operations.
          * @param log  Logging service for status messages.
          */
-        WifiService(hal::WifiHal& hal, TimeService& time, LoggingService& log);
+        WifiService(hal::WifiHal& hal, ITimeService& time, LoggingService& log);
 
         /**
          * @brief Initializes WiFi with STA mode, falling back to AP.
@@ -52,7 +52,7 @@ class WifiService
     private:
         static constexpr const char* SUBSYSTEM = "WIFI";
         hal::WifiHal& m_hal;
-        TimeService& m_time;
+        ITimeService& m_time;
         LoggingService& m_log;
         bool m_connected{false};
 

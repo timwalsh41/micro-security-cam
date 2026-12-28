@@ -67,25 +67,25 @@ void FileService::init(hal::WebServerHal& web, const char* web_password)
         });
 
     web.on("/files", hal::HttpMethod::GET,
-           [this](hal::RequestRef& request)
+           [this](hal::IRequestRef& request)
            {
                this->handle_files_request(request);
            });
 
     web.on("/download", hal::HttpMethod::GET,
-           [this](hal::RequestRef& request)
+           [this](hal::IRequestRef& request)
            {
                this->handle_download_request(request);
            });
 
     web.on("/logs", hal::HttpMethod::GET,
-           [this](hal::RequestRef& request)
+           [this](hal::IRequestRef& request)
            {
                this->handle_logs_request(request);
            });
 
     web.on("/log", hal::HttpMethod::GET,
-           [this](hal::RequestRef& request)
+           [this](hal::IRequestRef& request)
            {
                this->handle_log_request(request);
            });
@@ -421,7 +421,7 @@ size_t FileService::build_listing_json(const char* dir, uint32_t start,
 // Route authentication
 // ============================================================
 
-bool FileService::check_auth(hal::RequestRef& request)
+bool FileService::check_auth(hal::IRequestRef& request)
 {
     if (m_password[0] == '\0')
     {
@@ -446,7 +446,7 @@ bool FileService::check_auth(hal::RequestRef& request)
 // /files route
 // ============================================================
 
-void FileService::handle_files_request(hal::RequestRef& request)
+void FileService::handle_files_request(hal::IRequestRef& request)
 {
     if (!check_auth(request))
     {
@@ -490,7 +490,7 @@ void FileService::handle_files_request(hal::RequestRef& request)
 // /download route
 // ============================================================
 
-void FileService::handle_download_request(hal::RequestRef& request)
+void FileService::handle_download_request(hal::IRequestRef& request)
 {
     if (!check_auth(request))
     {
@@ -590,7 +590,7 @@ void FileService::handle_download_request(hal::RequestRef& request)
 // /logs and /log routes
 // ============================================================
 
-void FileService::handle_logs_request(hal::RequestRef& request)
+void FileService::handle_logs_request(hal::IRequestRef& request)
 {
     if (!check_auth(request))
     {
@@ -617,7 +617,7 @@ void FileService::handle_logs_request(hal::RequestRef& request)
     request.send(200, "application/json", json);
 }
 
-void FileService::handle_log_request(hal::RequestRef& request)
+void FileService::handle_log_request(hal::IRequestRef& request)
 {
     if (!check_auth(request))
     {

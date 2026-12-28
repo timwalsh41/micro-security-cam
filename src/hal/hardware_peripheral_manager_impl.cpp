@@ -5,7 +5,7 @@
 
 /**
  * @file hardware_peripheral_manager_impl.cpp
- * @brief ESP32 implementation of HardwarePeripheralManager.
+ * @brief ESP32 implementation of IHardwarePeripheralManager.
  *
  * Implements shared GPIO pin arbitration using FreeRTOS semaphores,
  * and provides ESP32 core temperature reading.

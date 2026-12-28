@@ -16,7 +16,7 @@ MultiLogBackend::MultiLogBackend()
 // Public interface
 // ============================================================
 
-bool MultiLogBackend::add_backend(hal::LogBackend* backend, hal::LogLevel min_level)
+bool MultiLogBackend::add_backend(hal::ILogBackend* backend, hal::LogLevel min_level)
 {
     std::lock_guard<std::mutex> lock(m_registry_mutex);
     if (m_backend_count >= MAX_BACKENDS)
@@ -35,7 +35,7 @@ void MultiLogBackend::write(hal::LogLevel level, const char* line)
     // Snapshot under the lock, fan out outside it: a backend added
     // concurrently either misses this line or receives it, and no
     // child backend's I/O runs while the registry lock is held.
-    std::array<hal::LogBackend*, MAX_BACKENDS> backends;
+    std::array<hal::ILogBackend*, MAX_BACKENDS> backends;
     std::array<hal::LogLevel, MAX_BACKENDS> min_levels;
     size_t count;
     {
@@ -56,7 +56,7 @@ void MultiLogBackend::write(hal::LogLevel level, const char* line)
 
 void MultiLogBackend::tick()
 {
-    std::array<hal::LogBackend*, MAX_BACKENDS> backends;
+    std::array<hal::ILogBackend*, MAX_BACKENDS> backends;
     size_t count;
     {
         std::lock_guard<std::mutex> lock(m_registry_mutex);

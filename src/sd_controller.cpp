@@ -7,7 +7,7 @@ using hal::millis_t;
 // Construction
 // ============================================================
 
-SdController::SdController(TimeService& time, hal::SdCardHal& sd_hal,
+SdController::SdController(ITimeService& time, hal::SdCardHal& sd_hal,
                            CsSignalFn cs_signal_fn)
     : m_time(time)
     , m_sd_hal(sd_hal)
@@ -33,7 +33,7 @@ peripherals::SdSignal SdController::tick()
         case SdState::PRE_DEACTIVATE_CS:
         {
             // Wait for the minimum de-assertion time before re-asserting CS
-            if (TimeService::elapsed_ms(m_last_state_change_ms, now) > DEACTIVATE_TIME_MS)
+            if (ITimeService::elapsed_ms(m_last_state_change_ms, now) > DEACTIVATE_TIME_MS)
             {
                 set_state(SdState::ACTIVATE_CS);
                 return peripherals::SdSignal::CS_ACTIVE;    // CS active
@@ -44,7 +44,7 @@ peripherals::SdSignal SdController::tick()
         case SdState::ACTIVATE_CS:
         {
             // Wait for the minimum assertion time before starting I/O
-            if (TimeService::elapsed_ms(m_last_state_change_ms, now) > ACTIVATE_TIME_MS)
+            if (ITimeService::elapsed_ms(m_last_state_change_ms, now) > ACTIVATE_TIME_MS)
             {
                 set_state(SdState::IO_ACTIVE);
             }
@@ -109,7 +109,7 @@ peripherals::SdSignal SdController::tick()
         case SdState::POST_DEACTIVATE_CS:
         {
             // Wait for the minimum de-assertion time before returning to idle
-            if (TimeService::elapsed_ms(m_last_state_change_ms, now) > DEACTIVATE_TIME_MS)
+            if (ITimeService::elapsed_ms(m_last_state_change_ms, now) > DEACTIVATE_TIME_MS)
             {
                 set_state(SdState::IDLE);
                 return peripherals::SdSignal::IDLE;          // yielding to LED

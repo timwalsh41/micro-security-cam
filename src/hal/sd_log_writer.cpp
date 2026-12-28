@@ -14,7 +14,7 @@ constexpr char SdLogWriter::LOG_DIR[];
 // ============================================================
 
 SdLogWriter::SdLogWriter(SdController& sd_controller,
-                         TimeService& time,
+                         ITimeService& time,
                          hal::LogLevel min_level,
                          uint8_t sd_retention_days)
     : m_sd_controller(sd_controller)

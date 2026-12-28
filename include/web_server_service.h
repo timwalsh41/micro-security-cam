@@ -37,14 +37,14 @@ class WebServerService
         static constexpr const char* SUBSYSTEM = "WEB";
 
         /** @brief Route handler for GET /. */
-        void handle_index(hal::RequestRef& request);
+        void handle_index(hal::IRequestRef& request);
 
         /**
          * @brief Checks HTTP Basic auth against the configured password.
          * @param request The incoming request (provides auth header).
          * @return true if auth passes or no password is configured.
          */
-        bool check_auth(hal::RequestRef& request);
+        bool check_auth(hal::IRequestRef& request);
 };
 
 #endif // WEB_SERVER_SERVICE_H

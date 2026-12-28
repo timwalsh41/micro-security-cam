@@ -95,10 +95,10 @@ class SdController
         /**
          * @brief Constructs an SdController with the given dependencies.
          *
-         * @param time   Reference to a TimeService used for timing.
+         * @param time   Reference to an ITimeService used for timing.
          * @param sd_hal Reference to an SdCardHal used for hardware I/O.
          */
-        explicit SdController(TimeService& time, hal::SdCardHal& sd_hal,
+        explicit SdController(ITimeService& time, hal::SdCardHal& sd_hal,
                               CsSignalFn cs_signal_fn = nullptr);
 
         /**
@@ -372,7 +372,7 @@ class SdController
             CREATE_DIR
         };
 
-        TimeService& m_time;
+        ITimeService& m_time;
         hal::SdCardHal& m_sd_hal;
         CsSignalFn m_cs_signal_fn;
 

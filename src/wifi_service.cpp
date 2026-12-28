@@ -11,7 +11,7 @@
  */
 static constexpr hal::millis_t POLL_INTERVAL_MS = 1000;
 
-WifiService::WifiService(hal::WifiHal& hal, TimeService& time, LoggingService& log)
+WifiService::WifiService(hal::WifiHal& hal, ITimeService& time, LoggingService& log)
     : m_hal(hal)
     , m_time(time)
     , m_log(log)

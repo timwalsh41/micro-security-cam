@@ -9,7 +9,7 @@
 
 /**
  * @file multi_log_backend.h
- * @brief Composite LogBackend that fans out to multiple child backends.
+ * @brief Composite ILogBackend that fans out to multiple child backends.
  *
  * Supports up to MAX_BACKENDS child backends, each with its own
  * minimum severity level. This allows independent verbosity
@@ -24,13 +24,13 @@
 
 /**
  * @class MultiLogBackend
- * @brief Extensible composite LogBackend with per-backend level filtering.
+ * @brief Extensible composite ILogBackend with per-backend level filtering.
  *
  * Fans out each log line to all registered backends, filtering by
  * each backend's configured minimum severity level. Designed for
  * future extensibility (e.g., web API buffered logs, push endpoints).
  */
-class MultiLogBackend : public hal::LogBackend
+class MultiLogBackend : public hal::ILogBackend
 {
     public:
         /**
@@ -46,12 +46,12 @@ class MultiLogBackend : public hal::LogBackend
         /**
          * @brief Add a child backend with a minimum severity level.
          *
-         * @param backend   Pointer to the child LogBackend.
+         * @param backend   Pointer to the child ILogBackend.
          * @param min_level Minimum severity level for this backend.
          * @return true if the backend was added successfully (space available),
          *         false if the maximum number of backends was reached.
          */
-        bool add_backend(hal::LogBackend* backend, hal::LogLevel min_level);
+        bool add_backend(hal::ILogBackend* backend, hal::LogLevel min_level);
 
         /**
          * @brief Write a log line to all registered backends.
@@ -82,7 +82,7 @@ class MultiLogBackend : public hal::LogBackend
         /**
          * @brief Array of child backends.
          */
-        std::array<hal::LogBackend*, MAX_BACKENDS> m_backends;
+        std::array<hal::ILogBackend*, MAX_BACKENDS> m_backends;
 
         /**
          * @brief Minimum severity levels for each backend.

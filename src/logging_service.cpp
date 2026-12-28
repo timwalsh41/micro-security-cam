@@ -8,7 +8,7 @@
 // incorporated into the full log line.
 static constexpr size_t MAX_MSG_LENGTH = LoggingService::MAX_LOG_LINE_LENGTH - 64;
 
-LoggingService::LoggingService(hal::LogBackend& backend, TimeService& time)
+LoggingService::LoggingService(hal::ILogBackend& backend, ITimeService& time)
     : m_backend(backend)
     , m_time(time)
 {

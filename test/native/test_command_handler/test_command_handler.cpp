@@ -17,7 +17,7 @@
  * Allows injecting a pending request and inspecting the
  * response that was sent back.
  */
-class MockCommandTransport : public CommandTransport
+class MockCommandTransport : public ICommandTransport
 {
     public:
         bool has_request() override

@@ -39,7 +39,7 @@
  *   FILES [dir [page]] -> LIST_FILES (payload = "<dir>[ <page>]")
  */
 
-class SerialCommandTransport : public CommandTransport
+class SerialCommandTransport : public ICommandTransport
 {
     public:
         /**
@@ -53,7 +53,7 @@ class SerialCommandTransport : public CommandTransport
          * @param serial  Reference to a SerialHal for I/O.
          * @param time    Time source used to timestamp echoed input lines.
          */
-        explicit SerialCommandTransport(hal::SerialHal& serial, TimeService& time);
+        explicit SerialCommandTransport(hal::SerialHal& serial, ITimeService& time);
 
         /**
          * @brief Enables or disables echoing of received command lines.
@@ -66,7 +66,7 @@ class SerialCommandTransport : public CommandTransport
          */
         void set_echo_enabled(bool enabled);
 
-        // ---- CommandTransport overrides ----
+        // ---- ICommandTransport overrides ----
 
         bool has_request() override;
         void read_request(CommandCode& code,
@@ -78,7 +78,7 @@ class SerialCommandTransport : public CommandTransport
 
     private:
         hal::SerialHal& m_serial;
-        TimeService& m_time;
+        ITimeService& m_time;
 
         char m_line_buffer[LINE_BUFFER_SIZE];
         size_t m_line_pos{0};

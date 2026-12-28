@@ -13,11 +13,11 @@
  * Routes HTTP requests to CommandHandler::dispatch(). Each
  * registered command becomes a thin HTTP endpoint.
  *
- * Implements CommandTransport to satisfy the interface contract,
+ * Implements ICommandTransport to satisfy the interface contract,
  * but web requests are push-based — the actual dispatch happens
  * inline in the route callbacks, not through the polling model.
  */
-class WebCommandTransport : public CommandTransport
+class WebCommandTransport : public ICommandTransport
 {
     public:
         WebCommandTransport(hal::WebServerHal& web, CommandHandler& handler);
@@ -33,7 +33,7 @@ class WebCommandTransport : public CommandTransport
          */
         void register_routes(const char* password = nullptr);
 
-        // -- CommandTransport interface --
+        // -- ICommandTransport interface --
         // Web requests are push-based (handled in route callbacks),
         // so these are not used for polling.
         bool has_request() override;
@@ -55,7 +55,7 @@ class WebCommandTransport : public CommandTransport
          * @param request The incoming request (provides auth header).
          * @return true if auth passes or no password is configured.
          */
-        bool check_auth(hal::RequestRef& request);
+        bool check_auth(hal::IRequestRef& request);
 
         /**
          * @brief Maps a query parameter string to a CommandCode.
@@ -69,7 +69,7 @@ class WebCommandTransport : public CommandTransport
          * @param request The request to send the response through.
          * @param code    The command to dispatch.
          */
-        void dispatch_and_respond(hal::RequestRef& request,
+        void dispatch_and_respond(hal::IRequestRef& request,
                                   CommandCode code);
 
         /**
@@ -79,16 +79,16 @@ class WebCommandTransport : public CommandTransport
          * @param payload     Pointer to payload data (may be nullptr).
          * @param payload_len Length of payload in bytes.
          */
-        void dispatch_and_respond(hal::RequestRef& request,
+        void dispatch_and_respond(hal::IRequestRef& request,
                                   CommandCode code,
                                   const uint8_t* payload,
                                   size_t payload_len);
 
         /** @brief Handler for GET /status — always dispatches GET_STATUS. */
-        void handle_status(hal::RequestRef& request);
+        void handle_status(hal::IRequestRef& request);
 
         /** @brief Handler for GET /control — dispatches the command from the "cmd" query param. */
-        void handle_control(hal::RequestRef& request);
+        void handle_control(hal::IRequestRef& request);
 
         /**
          * @brief Sends the standard JSON result envelope for a result code.
@@ -97,7 +97,7 @@ class WebCommandTransport : public CommandTransport
          * `{"result":"ok"}` on success, `{"result":"error","code":N}`
          * otherwise.
          */
-        void send_result(hal::RequestRef& request, CommandResult result);
+        void send_result(hal::IRequestRef& request, CommandResult result);
 
         /**
          * @brief Returns true if the command manages the configuration.

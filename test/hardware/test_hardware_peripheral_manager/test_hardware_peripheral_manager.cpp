@@ -13,7 +13,7 @@
  */
 
 /**
- * @brief Fixture for HardwarePeripheralManager tests.
+ * @brief Fixture for IHardwarePeripheralManager tests.
  */
 struct PeriphFixture
 {

@@ -31,16 +31,16 @@ enum class LogLevel : uint8_t
 };
 
 /**
- * @class LogBackend
+ * @class ILogBackend
  * @brief Abstract interface for log output destinations.
  *
  * Implementations receive a fully formatted log line and are responsible
  * for delivering it to the underlying transport (serial, file, network, etc.).
  */
-class LogBackend
+class ILogBackend
 {
     public:
-        virtual ~LogBackend() = default;
+        virtual ~ILogBackend() = default;
 
         /**
          * @brief Write a fully formatted log line to the backend.

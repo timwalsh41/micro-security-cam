@@ -72,7 +72,7 @@ This repo is a tiny security camera currently based on an off the shelf Seeed XI
           int m_my_variable;  
   };
   ```
-- Interface classes (those with only pure virtual functions and no internal state) should be named starting with "I", e.g. "IStreamService"
+- Interface classes (stateless abstract types with no member variables) should be named starting with "I", e.g. "IStreamService", except `hal::*Hal` interfaces, which keep the `*Hal` suffix paired with `*HalImpl`
 - Include function briefs for each individual test function in unit test files
 
 # Documentation

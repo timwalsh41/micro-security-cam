@@ -230,7 +230,7 @@ bool WebServerHalImpl::init(uint16_t port)
 }
 
 void WebServerHalImpl::on(const char* uri, HttpMethod method,
-                          std::function<void(RequestRef&)> handler)
+                          std::function<void(IRequestRef&)> handler)
 {
     if (m_server == nullptr)
     {
@@ -248,7 +248,7 @@ void WebServerHalImpl::on(const char* uri, HttpMethod method,
 
 void WebServerHalImpl::register_route(AsyncWebServer& server,
                                       const char* uri, HttpMethod method,
-                                      std::function<void(RequestRef&)> handler)
+                                      std::function<void(IRequestRef&)> handler)
 {
     WebRequestMethodComposite arduino_method = (method == HttpMethod::POST)
         ? HTTP_POST

@@ -121,16 +121,16 @@ class FileService
         // ============================================================
 
         /** @brief Handler for GET /files?dir=&start= — JSON listing. */
-        void handle_files_request(hal::RequestRef& request);
+        void handle_files_request(hal::IRequestRef& request);
 
         /** @brief Handler for GET /download?path= — file transfer. */
-        void handle_download_request(hal::RequestRef& request);
+        void handle_download_request(hal::IRequestRef& request);
 
         /** @brief Handler for GET /logs?start= — JSON listing of /logs. */
-        void handle_logs_request(hal::RequestRef& request);
+        void handle_logs_request(hal::IRequestRef& request);
 
         /** @brief Handler for GET /log?file=YYYYMMDD.log — log tail. */
-        void handle_log_request(hal::RequestRef& request);
+        void handle_log_request(hal::IRequestRef& request);
 
         // ============================================================
         // Validation helpers (public for native test coverage)
@@ -231,7 +231,7 @@ class FileService
          *
          * @return true when the request may proceed.
          */
-        bool check_auth(hal::RequestRef& request);
+        bool check_auth(hal::IRequestRef& request);
 };
 
 #endif // FILE_SERVICE_H

@@ -10,10 +10,10 @@
 /**
  * @brief Interface for time acquisition and elapsed-time calculations.
  */
-class TimeService
+class ITimeService
 {
     public:
-        virtual ~TimeService() = default;
+        virtual ~ITimeService() = default;
 
         /**
          * @brief Returns current time in milliseconds.
@@ -72,9 +72,9 @@ class TimeService
 };
 
 /**
- * @brief Concrete implementation of TimeService that delegates to the hardware HAL.
+ * @brief Concrete implementation of ITimeService that delegates to the hardware HAL.
  */
-class RealTimeService : public TimeService
+class RealTimeService : public ITimeService
 {
     public:
         hal::millis_t now() const override;

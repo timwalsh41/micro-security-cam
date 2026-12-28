@@ -8,12 +8,12 @@
 
 /**
  * @file mock_log_backend.h
- * @brief Configurable mock LogBackend for native unit tests.
+ * @brief Configurable mock ILogBackend for native unit tests.
  *
  * Captures formatted log lines for assertion, following the same
  * pattern as MockCameraHal and MockSdCardHal.
  */
-class MockLogBackend : public hal::LogBackend
+class MockLogBackend : public hal::ILogBackend
 {
     public:
         // ============================================================

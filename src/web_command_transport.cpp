@@ -27,13 +27,13 @@ void WebCommandTransport::register_routes(const char* password)
     }
 
     m_web.on("/status", hal::HttpMethod::GET,
-             [this](hal::RequestRef& request)
+             [this](hal::IRequestRef& request)
              {
                  this->handle_status(request);
              });
 
     m_web.on("/control", hal::HttpMethod::GET,
-             [this](hal::RequestRef& request)
+             [this](hal::IRequestRef& request)
              {
                  this->handle_control(request);
              });
@@ -106,14 +106,14 @@ CommandCode WebCommandTransport::map_cmd_string(const char* cmd) const
 }
 
 void WebCommandTransport::dispatch_and_respond(
-    hal::RequestRef& request,
+    hal::IRequestRef& request,
     CommandCode code)
 {
     dispatch_and_respond(request, code, nullptr, 0);
 }
 
 void WebCommandTransport::dispatch_and_respond(
-    hal::RequestRef& request,
+    hal::IRequestRef& request,
     CommandCode code,
     const uint8_t* payload,
     size_t payload_len)
@@ -144,7 +144,7 @@ void WebCommandTransport::dispatch_and_respond(
 }
 
 void WebCommandTransport::send_result(
-    hal::RequestRef& request,
+    hal::IRequestRef& request,
     CommandResult result)
 {
     char json[128];
@@ -179,7 +179,7 @@ bool WebCommandTransport::is_reboot_command(CommandCode code)
     return code == CommandCode::REBOOT;
 }
 
-bool WebCommandTransport::check_auth(hal::RequestRef& request)
+bool WebCommandTransport::check_auth(hal::IRequestRef& request)
 {
     const char* auth = request.auth_header();
 
@@ -192,7 +192,7 @@ bool WebCommandTransport::check_auth(hal::RequestRef& request)
     return true;
 }
 
-void WebCommandTransport::handle_status(hal::RequestRef& request)
+void WebCommandTransport::handle_status(hal::IRequestRef& request)
 {
     if (!check_auth(request))
     {
@@ -203,7 +203,7 @@ void WebCommandTransport::handle_status(hal::RequestRef& request)
     dispatch_and_respond(request, CommandCode::GET_STATUS);
 }
 
-void WebCommandTransport::handle_control(hal::RequestRef& request)
+void WebCommandTransport::handle_control(hal::IRequestRef& request)
 {
     if (!check_auth(request))
     {
@@ -338,7 +338,7 @@ void WebCommandTransport::handle_control(hal::RequestRef& request)
 }
 
 // ============================================================
-// CommandTransport interface (no-ops — web is push-based)
+// ICommandTransport interface (no-ops — web is push-based)
 // ============================================================
 
 bool WebCommandTransport::has_request()

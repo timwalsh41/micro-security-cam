@@ -16,10 +16,10 @@
  * Concrete ESP32 implementation and native test mock derive from
  * this interface.
  *
- * Route handlers receive a RequestRef object through which they
+ * Route handlers receive an IRequestRef object through which they
  * inspect the request and send the response. No singleton request
  * accessors are needed — each handler invocation gets its own
- * RequestRef tied to the specific client connection.
+ * IRequestRef tied to the specific client connection.
  */
 
 namespace hal
@@ -62,17 +62,17 @@ enum class HttpMethod : uint8_t
 using StreamEndCallback = std::function<void()>;
 
 /**
- * @class RequestRef
+ * @class IRequestRef
  * @brief Per-request abstraction
  *
  * Created by the WebServerHal implementation in the route callback
  * and passed directly to the handler. Response methods send data
  * through the underlying client connection.
  */
-class RequestRef
+class IRequestRef
 {
     public:
-        virtual ~RequestRef() = default;
+        virtual ~IRequestRef() = default;
 
         /** @brief Returns the URI of the current request. */
         virtual const char* uri() const = 0;
@@ -222,7 +222,7 @@ class RequestRef
  *
  * Provides route registration and lifecycle management. Routes
  * are registered with std::function-based handlers that receive
- * a RequestRef for per-request inspection and response.
+ * an IRequestRef for per-request inspection and response.
  */
 class WebServerHal
 {
@@ -239,7 +239,7 @@ class WebServerHal
         /**
          * @brief Registers a route handler.
          *
-         * The handler receives a RequestRef tied to the client
+         * The handler receives an IRequestRef tied to the client
          * connection. Lambdas with captures are supported natively
          * — no static trampolines needed.
          *
@@ -248,7 +248,7 @@ class WebServerHal
          * @param handler Callback invoked when the route matches.
          */
         virtual void on(const char* uri, HttpMethod method,
-                        std::function<void(RequestRef&)> handler) = 0;
+                        std::function<void(IRequestRef&)> handler) = 0;
 
         /**
          * @brief Stops the HTTP server and releases resources.
